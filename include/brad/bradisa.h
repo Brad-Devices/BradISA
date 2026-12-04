@@ -26,8 +26,9 @@
 /* ═══════════════════════════════════════════════════════════════════════
  * BradISA V2 -- the canonical encoding
  *
- * Six-bit opcode, five-bit register fields, seven formats, every
- * instruction exactly 32 bits.  This block is the C side of the contract
+ * Six-bit opcode, five-bit register fields, seven instruction formats plus
+ * the SP code for NOP/RET/FENCE (eight format codes), every instruction
+ * exactly 32 bits.  This block is the C side of the contract
  * published in src/spec/bradisa_spec.tex and implemented in
  * src/rtl/verilog/bradisa_defines.v; tools/check_isa_drift.py compares the
  * three of them and fails the build if any disagree.

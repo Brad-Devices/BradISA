@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // BradISA V2 -- Decode Stage
-// Decodes 6-bit opcodes into 7 formats, reads 32-register file.
-// All 64 opcode slots are decoded; 50 assigned, 14 reserved (undef insn).
+// Decodes 6-bit opcodes into seven formats plus the SP code (NOP/RET/FENCE),
+// reads the 32-register file.  All 64 slots are covered by the exhaustive
+// table below: 50 assigned, 14 reserved (undef insn).
 //
 // Two conventions the execute stage relies on:
 //   * Branch and jump offsets arrive here as a word offset and are shifted
@@ -52,25 +53,68 @@ module brad_decode (
     wire [15:0] imm16  = fetch_insn[15:0];    // RI/SI/BR/IJ immediate
     wire [20:0] imm21  = fetch_insn[20:0];    // JMP/U immediate
 
-    // ─── Format detection from opcode range ────────────────────
-    wire fmt_rrr = (opcode <= 6'd14);                     // 0x00-0x0E
-    wire fmt_ri  = (opcode >= 6'd16 && opcode <= 6'd34);  // 0x10-0x22
-    wire fmt_si  = (opcode >= 6'd35 && opcode <= 6'd37);  // 0x23-0x25
-    wire fmt_u   = (opcode >= 6'd40 && opcode <= 6'd41);  // 0x28-0x29
-    wire fmt_jmp = (opcode >= 6'd42 && opcode <= 6'd44);  // 0x2A-0x2C
-    wire fmt_ij  = (opcode == 6'd45);                     // 0x2D JALR
-    wire fmt_br  = (opcode >= 6'd48 && opcode <= 6'd55);  // 0x30-0x37
-    wire fmt_amo = (opcode >= 6'd56 && opcode <= 6'd59);  // 0x38-0x3B
-    wire is_ret  = (opcode == 6'd46);                     // 0x2E
-    wire is_fence = (opcode == 6'd47);                    // 0x2F
-    wire is_nop  = (opcode == 6'd0);                      // 0x00
+    // ─── One exhaustive slot table ────────────────────────────
+    // Range comparisons can leave holes: change one bound and a slot quietly
+    // falls through to SP and executes as a NOP.  Every one of the 64 six-bit
+    // slots is therefore listed exactly once below.  Bit 3 is "reserved";
+    // bits [2:0] are the format code.  tb_decode_coverage checks this table
+    // against an independently written expectation, so a hole cannot pass.
+    localparam [3:0] SLOT_RRR = {1'b0, BRAD_FMT_RRR};
+    localparam [3:0] SLOT_RI  = {1'b0, BRAD_FMT_RI};
+    localparam [3:0] SLOT_SI  = {1'b0, BRAD_FMT_SI};
+    localparam [3:0] SLOT_BR  = {1'b0, BRAD_FMT_BR};
+    localparam [3:0] SLOT_IJ  = {1'b0, BRAD_FMT_IJ};
+    localparam [3:0] SLOT_JMP = {1'b0, BRAD_FMT_JMP};
+    localparam [3:0] SLOT_U   = {1'b0, BRAD_FMT_U};
+    localparam [3:0] SLOT_SP  = {1'b0, BRAD_FMT_SP};
+    localparam [3:0] SLOT_RES = {1'b1, BRAD_FMT_SP};
 
-    // ─── Undef detection ──────────────────────────────────────
-    // 14 reserved slots: 0x0F, 0x19-0x1F (7), 0x26-0x27 (2), 0x3C-0x3F (4).
-    wire is_undef = (opcode == 6'd15) ||
-                    (opcode >= 6'd25 && opcode <= 6'd31) ||
-                    (opcode >= 6'd38 && opcode <= 6'd39) ||
-                    (opcode >= 6'd60 && opcode <= 6'd63);
+    function [3:0] slot_info(input [5:0] op);
+        case (op)
+            // 0x00-0x0E: ALU register-register (NOP included; rd forced to 0).
+            6'h00, 6'h01, 6'h02, 6'h03, 6'h04, 6'h05, 6'h06, 6'h07,
+            6'h08, 6'h09, 6'h0A, 6'h0B, 6'h0C, 6'h0D, 6'h0E: slot_info = SLOT_RRR;
+            6'h0F: slot_info = SLOT_RES;
+            // 0x10-0x18: ALU immediate; 0x20-0x22: loads (RI field shape).
+            6'h10, 6'h11, 6'h12, 6'h13, 6'h14, 6'h15, 6'h16, 6'h17,
+            6'h18, 6'h20, 6'h21, 6'h22: slot_info = SLOT_RI;
+            6'h19, 6'h1A, 6'h1B, 6'h1C, 6'h1D, 6'h1E, 6'h1F: slot_info = SLOT_RES;
+            // 0x23-0x25: stores.
+            6'h23, 6'h24, 6'h25: slot_info = SLOT_SI;
+            6'h26, 6'h27: slot_info = SLOT_RES;
+            // 0x28-0x29 upper immediate; 0x2A-0x2C jumps; 0x2D JALR;
+            // 0x2E RET and 0x2F FENCE have no operand fields (SP).
+            6'h28, 6'h29: slot_info = SLOT_U;
+            6'h2A, 6'h2B, 6'h2C: slot_info = SLOT_JMP;
+            6'h2D: slot_info = SLOT_IJ;
+            6'h2E, 6'h2F: slot_info = SLOT_SP;
+            // 0x30-0x37: branches; 0x38-0x3B: atomics (RRR field shape).
+            6'h30, 6'h31, 6'h32, 6'h33, 6'h34, 6'h35, 6'h36, 6'h37: slot_info = SLOT_BR;
+            6'h38, 6'h39, 6'h3A, 6'h3B: slot_info = SLOT_RRR;
+            6'h3C, 6'h3D, 6'h3E, 6'h3F: slot_info = SLOT_RES;
+            // A slot missing from this table is a bug, not a NOP: let X
+            // propagate so the coverage gate fails loudly.
+            default: slot_info = 4'bxxxx;
+        endcase
+    endfunction
+
+    wire [3:0] slot      = slot_info(opcode);
+    wire       is_undef  = slot[3];
+    wire [2:0] fmt_code  = slot[2:0];
+
+    // Derived chips (one per consumer; keeping them named makes the field
+    // extraction below readable and mirrors the VHDL tree's idiom).
+    wire fmt_rrr   = (fmt_code == BRAD_FMT_RRR);
+    wire fmt_ri    = (fmt_code == BRAD_FMT_RI);
+    wire fmt_si    = (fmt_code == BRAD_FMT_SI);
+    wire fmt_u     = (fmt_code == BRAD_FMT_U);
+    wire fmt_jmp   = (fmt_code == BRAD_FMT_JMP);
+    wire fmt_ij    = (fmt_code == BRAD_FMT_IJ);
+    wire fmt_br    = (fmt_code == BRAD_FMT_BR);
+    wire fmt_amo   = (opcode >= 6'h38 && opcode <= 6'h3B);
+    wire is_ret    = (opcode == 6'h2E);
+    wire is_fence  = (opcode == 6'h2F);
+    wire is_nop    = (opcode == 6'h00);
 
     // ─── Register write enable ────────────────────────────────
     // NOP, stores, branches, JMP, RET and FENCE write no register.
@@ -97,15 +141,8 @@ module brad_decode (
                        fmt_br  ? f_rs1 :
                        5'd0;
 
-    // ─── Format code for the execute stage ────────────────────
-    // AMO reuses the RRR field shape; brad_execute distinguishes it by opcode.
-    wire [2:0] fmt_code = (fmt_rrr || fmt_amo) ? BRAD_FMT_RRR :
-                          fmt_ri  ? BRAD_FMT_RI  :
-                          fmt_si  ? BRAD_FMT_SI  :
-                          fmt_br  ? BRAD_FMT_BR  :
-                          fmt_ij  ? BRAD_FMT_IJ  :
-                          fmt_jmp ? BRAD_FMT_JMP :
-                          fmt_u   ? BRAD_FMT_U   : BRAD_FMT_SP;
+    // The format code now comes from the exhaustive table above.  AMO still
+    // reuses the RRR field shape; brad_execute distinguishes it by opcode.
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

@@ -64,6 +64,7 @@ architecture rtl of brad_alu is
     end function;
 
     signal b_nz : std_logic;
+    signal overflow_div : std_logic;  -- INT_MIN / -1 has no signed quotient
 begin
     a_s <= signed(a); b_s <= signed(b);
     a_u <= unsigned(a); b_u <= unsigned(b);
@@ -76,7 +77,11 @@ begin
     -- metavalue.  (std_logic_vector "=" has no such assertion.)
     b_nz <= '0' when b = x"00000000" else '1';
 
-    process(a, b, op, a_s, b_s, a_u, b_u, b_nz) begin
+    -- INT_MIN / -1 would overflow a 32-bit signed quotient.  numeric_std
+    -- raises a bound check; the chip makes the special case explicit.
+    overflow_div <= '1' when a = x"80000000" and b = x"FFFFFFFF" else '0';
+
+    process(a, b, op, a_s, b_s, a_u, b_u, b_nz, overflow_div) begin
         result   <= (others => '0');
         div_zero <= '0';
         case op is
@@ -89,6 +94,8 @@ begin
                 if b_nz = '0' then
                     div_zero <= '1';
                     result   <= (others => '0');
+                elsif overflow_div = '1' then
+                    result <= x"80000000";   -- saturate to INT_MIN
                 else
                     result <= std_logic_vector(a_s / b_s);
                 end if;
@@ -103,6 +110,8 @@ begin
                 if b_nz = '0' then
                     div_zero <= '1';
                     result   <= (others => '0');
+                elsif overflow_div = '1' then
+                    result <= x"00000000";   -- INT_MIN rem -1 is 0
                 else
                     -- "rem" keeps the dividend's sign, matching Verilog's "%".
                     result <= std_logic_vector(a_s rem b_s);

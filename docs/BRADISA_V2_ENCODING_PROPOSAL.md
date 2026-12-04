@@ -1,8 +1,8 @@
 # BradISA V2 — Encoding Growth Proposal
 
-**Status: PROPOSAL. Nothing in this document has been applied.**
-**Date: Oct 2026**
-**Scope: `src/spec/bradisa_spec.tex` §2 (Register File), §3 (Instruction Formats), §4 (Instruction Set), and the `BRADISA_VS_RISCV.md` §2.1 decode claim.**
+**Status: DECISION RECORD — the encoding and register-file decisions below are APPLIED.** V2's 6-bit opcode, 32 registers, 50 assigned slots and 14 reserved slots ship in `rtl/verilog/bradisa_defines.v`, `include/brad/bradisa.h`, `tools/bradasm` and both HDL cores. This document is kept as the rationale, not as the encoding authority: where it disagrees with those files, the files win.
+**Date: Oct 2026 (ratified and applied in the V2 tree)**
+**Scope: `spec/bradisa_spec.tex` §2 (Register File), §3 (Instruction Formats), §4 (Instruction Set), and the `BRADISA_VS_RISCV.md` §2.1 decode claim.**
 
 ---
 
@@ -116,9 +116,14 @@ The vector core already has a 5-bit opcode, a 5-bit register address width and
 V2 ports the vector core's proven encoding to the scalar side, and the argument
 becomes consistency rather than novelty.
 
-## 4. Proposed V2 opcode map
+## 4. Proposed V2 opcode map (superseded sketch)
 
-64 slots. Reserved ranges are stated, not left blank.
+The map below is the document's original eight-bit sketch. It is **not** the
+encoding that shipped: V2 has a six-bit opcode field, so only `0x00-0x3F` is
+encodable and the `0x40-0x5F` / `0x60-0x63` rows never existed in silicon or
+RTL. The applied 50-assigned / 14-reserved map is in
+`rtl/verilog/bradisa_defines.v`. It is kept here because the group boundaries
+in it explain why the applied map puts atomics at `0x38-0x3B`.
 
 ```
 0x00-0x0F  ALU, register-register        (12 used, 4 reserved)
@@ -161,9 +166,14 @@ Notes:
 - **U and IJ are new formats, not new opcodes.** The decoder still sees one flat
   64-entry table; formats are documentation of bit layout, not a decode level.
 
-## 6. DECISION REQUIRED — the register file and the ABI
+## 6. RESOLVED — the register file and the ABI
 
-**This is not decided by this proposal and needs an explicit answer.**
+**Resolved as applied:** 32 five-bit-wide GPRs, eight argument registers
+(`a0`-`a7` = r1-r8), six temporaries, eleven callee-saved registers, link
+register `r15`, stack pointer `r27`. The canonical map is
+`BRADISA_V2_ABI.md`; the rationale below is retained as the decision record,
+not as an open question. The options and recommendation are left in place so
+the choice can be audited.
 
 Option A as originally framed was the opcode field. The register file is a
 separate and larger decision, and the ABI as currently written is the more
@@ -281,17 +291,20 @@ and the second one must be extended, not merely satisfied.
 - If the ABI decision (§6) lands on **V2-C, keep 16 registers**, then the opcode
   growth is still required but the register fields stay 4-bit, and every V1
   format above keeps its register widths. The opcode map is unaffected.
-- If atomics are deferred past V2, the `0x50` range absorbs them and 6 bits
-  remains the right width.
-- Nothing in this proposal should be applied to `bradisa_spec.tex` without §6
-  answered first, because the register-width answer changes the format table.
+- If atomics are deferred past V2, a future version may extend the field;
+  six bits end at `0x3F`, so `0x50` is not a range in the applied V2 map.
+- §6 is answered: the applied encoding uses 32 registers and the eight-
+  argument ABI. Any reopening would be a new ISA version, not a reinterpretation
+  of V2's register fields.
 
 ---
 
 ## What this is, and what it is not
 
-This is a **DESIGNED** proposal. It changes a published ISA encoding, so it is
-a bigger commitment than dropping a memory tier.
+This was a **DESIGNED** proposal; the encoding and register-file decisions in
+it are now **SHIPPED** in the V2 RTL, C header and assembler. It changed a
+published ISA encoding, so it was a bigger commitment than dropping a memory
+tier.
 
 What it buys, stated honestly: **an ISA that LLVM can target at all.** Right now
 the toolchain strategy's headline claim — that the LLVM backend is the moat — is
@@ -303,7 +316,7 @@ engineer-year effort for the integer subset alone, followed by the vector
 selection problem, which is the hardest part and is deliberately not in scope
 here.
 
-The next receipt after this one is not a TableGen target. It is the RTL
-implementing `LUI`, `AUIPC` and `JALR`, passing the behavioural testbench, with
-`bradasm` regenerating every encoding from assembly. Only after that does
-TableGen make sense.
+That first receipt now exists: the RTL implements `LUI`, `AUIPC` and `JALR`,
+the behavioural testbenches pass in both HDL trees, and `bradasm` regenerates
+every encoding from assembly. The TableGen backend is still the next, unbuilt
+step.

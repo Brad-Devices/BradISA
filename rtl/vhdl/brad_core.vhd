@@ -1,6 +1,14 @@
 -- SPDX-License-Identifier: MIT
 -- BradISA V2 -- BradCore (Falcon pipeline, VHDL)
--- Stages: F -> D -> EX -> WB.
+-- Three sequential stages: F -> D -> WB.  EX is combinational between D and
+-- WB, not a registered stage; the old "F -> D -> EX -> WB" diagram implied
+-- four registers that do not exist.
+--
+-- Trap entry is the minimum the ISA can express today: on a fault, PC is
+-- redirected to the exception vector slot and EPC/CAUSE are latched.  V2 has
+-- no MSR access instruction and no ECALL opcode, so EPC/CAUSE are exposed as
+-- ports rather than being software-readable.  The vector slot is used as the
+-- handler address directly; the spec's extra table indirection is not built.
 --
 -- In-order, single-issue, no stalls.  RAW hazards are covered by forwarding
 -- from the EX and WB stages into the decode operand capture, which is sound
@@ -32,8 +40,13 @@ entity brad_core is
         dmem_be     : out std_logic_vector(3 downto 0);
         dmem_wdata  : out std_logic_vector(31 downto 0);
         dmem_rdata  : in  std_logic_vector(31 downto 0);
-        -- One-cycle fault: undefined opcode or divide by zero in EX
-        fault       : out std_logic
+        -- One-cycle fault: undefined opcode, divide by zero, or an SH that
+        -- straddles two memory words
+        fault       : out std_logic;
+        -- Latched trap state (MSR EPC / CAUSE).  V2 has no MSR access opcode;
+        -- these ports are how a testbench or an integration observes a trap.
+        epc         : out std_logic_vector(31 downto 0);
+        cause       : out std_logic_vector(31 downto 0)
     );
 end entity brad_core;
 
@@ -56,6 +69,7 @@ architecture rtl of brad_core is
     signal d_imm     : std_logic_vector(31 downto 0) := (others => '0');
     signal d_reg_we  : std_logic := '0';
     signal d_undef   : std_logic := '0';
+    signal d_fmt     : std_logic_vector(2 downto 0) := (others => '0');
 
     -- ─── Writeback stage ────────────────────────────────────────
     signal w_valid  : std_logic := '0';
@@ -67,6 +81,13 @@ architecture rtl of brad_core is
     signal pc           : std_logic_vector(31 downto 0) := (others => '0');
     signal branch_taken : std_logic := '0';
     signal branch_target : std_logic_vector(31 downto 0) := (others => '0');
+
+    -- ─── Trap state ──────────────────────────────────────────────
+    signal msr_epc      : std_logic_vector(31 downto 0) := (others => '0');
+    signal msr_cause    : std_logic_vector(31 downto 0) := (others => '0');
+    signal trap_taken   : std_logic := '0';
+    signal trap_vec     : std_logic_vector(31 downto 0) := (others => '0');
+    signal trap_cause   : std_logic_vector(31 downto 0) := (others => '0');
 
     -- ─── Decode / register file wiring ──────────────────────────
     signal id_raddr1 : std_logic_vector(4 downto 0);
@@ -81,6 +102,7 @@ architecture rtl of brad_core is
     signal ex_result     : std_logic_vector(31 downto 0);
     signal ex_reg_we     : std_logic;
     signal ex_illegal    : std_logic;
+    signal ex_unaligned  : std_logic;
     signal ex_addr       : std_logic_vector(31 downto 0);
     signal ex_mem_req    : std_logic;
     signal ex_mem_we     : std_logic;
@@ -110,6 +132,7 @@ architecture rtl of brad_core is
     signal is_nop   : std_logic;
     signal is_undef : std_logic;
     signal reg_we   : std_logic;
+    signal slot_bits     : std_logic_vector(4 downto 0);   -- {reserved, we, fmt}
 
     -- ─── Execute groups ─────────────────────────────────────────
     signal op_rrr      : std_logic;
@@ -131,6 +154,14 @@ architecture rtl of brad_core is
 
 begin
 
+    -- ─── Trap selection ─────────────────────────────────────────
+    -- ex_illegal is already gated by d_valid in the execute process.
+    trap_taken <= ex_illegal;
+    trap_vec   <= EXC_UNALIGNED  when ex_unaligned = '1' else EXC_UNDEF_INSN;
+    trap_cause <= CAUSE_UNALIGNED when ex_unaligned = '1' else CAUSE_UNDEF_INSN;
+    epc        <= msr_epc;
+    cause      <= msr_cause;
+
     -- ─── Raw fields ─────────────────────────────────────────────
     opcode <= f_insn(31 downto 26);
     f_rd   <= f_insn(25 downto 21);
@@ -139,38 +170,29 @@ begin
     imm16  <= f_insn(15 downto 0);
     imm21  <= f_insn(20 downto 0);
 
-    -- ─── Format detection from opcode range ─────────────────────
-    -- Chips, not one inline conditional chain: GHDL rejects inline
-    -- conditionals mixed with and/or, and each of these is used in several
-    -- places below.
-    fmt_rrr <= '1' when unsigned(f_insn(31 downto 26)) <= 14 else '0';
-    fmt_ri  <= '1' when unsigned(f_insn(31 downto 26)) >= 16 and unsigned(f_insn(31 downto 26)) <= 34 else '0';
-    fmt_si  <= '1' when unsigned(f_insn(31 downto 26)) >= 35 and unsigned(f_insn(31 downto 26)) <= 37 else '0';
-    fmt_u   <= '1' when unsigned(f_insn(31 downto 26)) >= 40 and unsigned(f_insn(31 downto 26)) <= 41 else '0';
-    fmt_jmp <= '1' when unsigned(f_insn(31 downto 26)) >= 42 and unsigned(f_insn(31 downto 26)) <= 44 else '0';
-    fmt_ij  <= '1' when unsigned(f_insn(31 downto 26)) = 45 else '0';
-    fmt_br  <= '1' when unsigned(f_insn(31 downto 26)) >= 48 and unsigned(f_insn(31 downto 26)) <= 55 else '0';
-    fmt_amo <= '1' when unsigned(f_insn(31 downto 26)) >= 56 and unsigned(f_insn(31 downto 26)) <= 59 else '0';
+    -- ─── One exhaustive slot table ────────────────────────────────────
+    -- Range comparisons can leave a hole that silently executes as a NOP.
+    -- The package table lists all 64 six-bit slots: {reserved, reg_we, fmt}.
+    slot_bits    <= slot_info(f_insn(31 downto 26));
+    is_undef <= slot_bits(4);
+    reg_we   <= slot_bits(3) and not slot_bits(4);
+
+    -- Derived chips from the table, never from overlapping ranges.  Keeping
+    -- each one named is also the GHDL idiom: no inline conditional chains
+    -- buried inside and/or.
+    fmt_rrr <= '1' when slot_bits(2 downto 0) = SLOT_FMT_RRR else '0';
+    fmt_ri  <= '1' when slot_bits(2 downto 0) = SLOT_FMT_RI  else '0';
+    fmt_si  <= '1' when slot_bits(2 downto 0) = SLOT_FMT_SI  else '0';
+    fmt_u   <= '1' when slot_bits(2 downto 0) = SLOT_FMT_U   else '0';
+    fmt_jmp <= '1' when slot_bits(2 downto 0) = SLOT_FMT_JMP else '0';
+    fmt_ij  <= '1' when slot_bits(2 downto 0) = SLOT_FMT_IJ  else '0';
+    fmt_br  <= '1' when slot_bits(2 downto 0) = SLOT_FMT_BR  else '0';
+    fmt_amo <= '1' when unsigned(f_insn(31 downto 26)) >= 56
+                       and unsigned(f_insn(31 downto 26)) <= 59 else '0';
     is_ret   <= '1' when unsigned(f_insn(31 downto 26)) = 46 else '0';
     is_ret_d <= '1' when unsigned(d_opcode) = 46 else '0';
     is_fence <= '1' when unsigned(f_insn(31 downto 26)) = 47 else '0';
     is_nop   <= '1' when unsigned(f_insn(31 downto 26)) = 0 else '0';
-
-    -- Undef detection: 14 reserved slots (0x0F, 0x19-0x1F, 0x26-0x27, 0x3C-0x3F)
-    is_undef <= '1' when (unsigned(f_insn(31 downto 26)) = 15)
-                          or (unsigned(f_insn(31 downto 26)) >= 25 and unsigned(f_insn(31 downto 26)) <= 31)
-                          or (unsigned(f_insn(31 downto 26)) >= 38 and unsigned(f_insn(31 downto 26)) <= 39)
-                          or (unsigned(f_insn(31 downto 26)) >= 60 and unsigned(f_insn(31 downto 26)) <= 63)
-                    else '0';
-
-    -- Register write enable.  NOP, stores, branches, JMP, RET and FENCE
-    -- write no register.  CALL writes the link register (r15) regardless.
-    reg_we <= '1' when (((fmt_rrr = '1' or fmt_ri = '1' or fmt_u = '1' or fmt_amo = '1')
-                          and is_nop = '0')
-                        or unsigned(f_insn(31 downto 26)) = 43      -- JAL
-                        or unsigned(f_insn(31 downto 26)) = 44      -- CALL
-                        or unsigned(f_insn(31 downto 26)) = 45)     -- JALR
-                    else '0';
 
     -- ─── Register file read addresses ───────────────────────────
     id_raddr1 <= f_rd when fmt_br = '1' else
@@ -231,14 +253,16 @@ begin
             d_imm     <= (others => '0');
             d_reg_we  <= '0';
             d_undef   <= '0';
+            d_fmt     <= (others => '0');
         elsif rising_edge(clk) then
-            if branch_taken = '1' then
+            if branch_taken = '1' or trap_taken = '1' then
                 d_valid <= '0';
             else
                 d_valid  <= f_valid;
                 d_opcode <= opcode;
                 d_pc     <= f_pc;
                 d_undef  <= is_undef;
+                d_fmt    <= slot_bits(2 downto 0);
                 d_rs1_val <= id_rdata1;
                 d_rs2_val <= id_rdata2;
                 d_reg_we  <= reg_we and not is_undef;
@@ -353,24 +377,35 @@ begin
         variable v_mem_be : std_logic_vector(3 downto 0);
         variable v_store_data : std_logic_vector(31 downto 0);
         variable v_branch_taken : std_logic := '0';
+        variable v_addr   : std_logic_vector(31 downto 0);
+        variable v_fault  : std_logic;
+        variable v_sh_cross : std_logic;
     begin
         -- Defaults: no write, no memory, no branch, no trap.
+        v_addr        := std_logic_vector(unsigned(d_rs1_val) + unsigned(d_imm));
+        if d_opcode = OP_SH and v_addr(1 downto 0) = "11" then
+            v_sh_cross := '1';
+        else
+            v_sh_cross := '0';
+        end if;
+        v_fault       := d_undef or
+                         (op_rrr and not is_amo and alu_div_zero) or v_sh_cross;
         v_result      := (others => '0');
-        v_reg_we      := d_reg_we and d_valid and not d_undef;
-        v_illegal     := d_undef;
+        v_reg_we      := d_reg_we and d_valid and not v_fault;
+        v_illegal     := d_valid and v_fault;
         v_mem_req     := '0';
         v_mem_we      := '0';
         v_mem_be      := (others => '0');
         v_store_data  := d_rs2_val;
         v_branch_taken := '0';
-        ex_addr       <= std_logic_vector(unsigned(d_rs1_val) + unsigned(d_imm));
+        branch_target <= (others => '0');
+        ex_addr       <= v_addr;
 
         -- Result select.
         if (op_rrr = '1' and is_amo = '0') then
+            -- div_zero is part of v_fault above; the ALU's zero result is
+            -- discarded rather than written back.
             v_result := alu_result;
-            if alu_div_zero = '1' then
-                v_illegal := '1';
-            end if;
         elsif d_opcode = OP_ADDI then
             v_result := std_logic_vector(unsigned(d_rs1_val) + unsigned(d_imm));
         elsif d_opcode = OP_ANDI then
@@ -409,18 +444,25 @@ begin
             v_result := x"00000000";  -- 0 = success
         end if;
 
-        -- Memory request.
-        if is_mem = '1' then
+        -- Memory request.  Byte enables follow the low address bits; SH at
+        -- byte offset 3 straddles two words and is a fault (v_sh_cross).
+        if is_mem = '1' and v_fault = '0' then
             v_mem_req := '1';
             if is_store = '1' or is_amo_store = '1' then
                 v_mem_we := '1';
             end if;
             if d_opcode = OP_SH then
-                v_store_data := x"0000" & d_rs2_val(15 downto 0);
-                v_mem_be     := "0011";
+                -- Data is lane-aligned as well as the enables: the memory
+                -- port takes wdata[23:16]/[31:24] for lanes 2/3.
+                v_store_data := std_logic_vector(shift_left(
+                    unsigned(x"0000" & d_rs2_val(15 downto 0)),
+                    to_integer(unsigned(v_addr(1 downto 0)) & "000")));
+                v_mem_be     := std_logic_vector(shift_left(unsigned'("0011"), to_integer(unsigned(v_addr(1 downto 0)))));
             elsif d_opcode = OP_SB then
-                v_store_data := x"000000" & d_rs2_val(7 downto 0);
-                v_mem_be     := "0001";
+                v_store_data := std_logic_vector(shift_left(
+                    unsigned(x"000000" & d_rs2_val(7 downto 0)),
+                    to_integer(unsigned(v_addr(1 downto 0)) & "000")));
+                v_mem_be     := std_logic_vector(shift_left(unsigned'("0001"), to_integer(unsigned(v_addr(1 downto 0)))));
             elsif d_opcode = OP_AMOADD_W then
                 v_store_data := std_logic_vector(unsigned(dmem_rdata) + unsigned(d_rs2_val));
                 v_mem_be     := "1111";
@@ -444,19 +486,21 @@ begin
             branch_target  <= d_rs1_val;   -- link register, read as rs1
         end if;
 
-        -- A non-valid slot issues nothing.
-        if d_valid = '0' then
+        -- A fault, or a non-valid slot, issues nothing.  This is the
+        -- writeback suppression a divide-by-zero needs.
+        if d_valid = '0' or v_fault = '1' then
             v_reg_we  := '0';
             v_mem_req := '0';
             v_mem_we  := '0';
+            v_mem_be  := (others => '0');
             v_branch_taken := '0';
-            v_illegal := '0';
         end if;
 
         ex_rd         <= d_rd;
         ex_result     <= v_result;
         ex_reg_we     <= v_reg_we;
         ex_illegal    <= v_illegal;
+        ex_unaligned  <= v_sh_cross and d_valid;
         ex_mem_req    <= v_mem_req;
         ex_mem_we     <= v_mem_we;
         ex_mem_be     <= v_mem_be;
@@ -474,7 +518,12 @@ begin
             f_pc    <= (others => '0');
             f_insn  <= (others => '0');
         elsif rising_edge(clk) then
-            if branch_taken = '1' then
+            if trap_taken = '1' then
+                -- Trap entry: redirect to the vector slot, kill the two
+                -- wrong-path instructions, latch EPC/CAUSE below.
+                pc      <= trap_vec;
+                f_valid <= '0';
+            elsif branch_taken = '1' then
                 -- The instruction being fetched and the one in decode are
                 -- both wrong-path.  Redirect, and spend one cycle refilling.
                 pc      <= branch_target;
@@ -510,7 +559,19 @@ begin
     dmem_be    <= ex_mem_be;
     dmem_wdata <= ex_store_data;
 
-    -- ─── Fault ───────────────────────────────────────────────────
+    -- ─── Fault / trap ────────────────────────────────────────────
     fault <= ex_illegal;
+
+    process(clk, rst_n) begin
+        if rst_n = '0' then
+            msr_epc   <= (others => '0');
+            msr_cause <= (others => '0');
+        elsif rising_edge(clk) then
+            if trap_taken = '1' then
+                msr_epc   <= d_pc;
+                msr_cause <= trap_cause;
+            end if;
+        end if;
+    end process;
 
 end architecture rtl;

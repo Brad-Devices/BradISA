@@ -38,7 +38,9 @@ module tb_brad_core;
         end
 
     // DUT
-    wire fault;
+    wire        fault;
+    wire [31:0] epc;
+    wire [31:0] cause;
 
     brad_core dut (
         .clk(clk), .rst_n(rst_n),
@@ -46,7 +48,7 @@ module tb_brad_core;
         .dmem_addr(dmem_addr), .dmem_req(dmem_req), .dmem_we(dmem_we),
         .dmem_be(dmem_be),
         .dmem_wdata(dmem_wdata), .dmem_rdata(dmem_rdata),
-        .fault(fault)
+        .fault(fault), .epc(epc), .cause(cause)
     );
 
     always #5 clk = ~clk;
@@ -86,7 +88,7 @@ module tb_brad_core;
     always @(posedge clk)
         if (fault) fault_seen <= 1'b1;
 
-    task check(input [8*24-1:0] name, input [31:0] got, input [31:0] want);
+    task check(input [8*40-1:0] name, input [31:0] got, input [31:0] want);
         begin
             checks = checks + 1;
             if (got !== want) begin
@@ -392,18 +394,66 @@ module tb_brad_core;
             reset_core;
             run(40);
             check("fault on 0x3F", fault_seen, 32'd1);
+            check("undef trap EPC", dut.epc, 32'd0);
+            check("undef trap CAUSE", dut.cause, 32'd1);
 
-            $display("[10] divide by zero faults");
+            $display("[10] divide by zero faults, no writeback");
             clear_mem;
             imem[0] = RI(BRAD_OP_ADDI, 5'd1, 5'd0, 16'd5);
             imem[1] = RI(BRAD_OP_ADDI, 5'd2, 5'd0, 16'd0);
-            imem[2] = RRR(BRAD_OP_DIV, 5'd3, 5'd1, 5'd2);
-            imem[3] = HALT();
+            // A non-zero sentinel proves the faulting DIV did not write 0.
+            imem[2] = RI(BRAD_OP_ADDI, 5'd3, 5'd0, 16'h1234);
+            imem[3] = RRR(BRAD_OP_DIV, 5'd3, 5'd1, 5'd2);
+            imem[4] = HALT();
             fault_seen = 1'b0;
             reset_core;
             run(40);
             check("fault on DIV/0", fault_seen, 32'd1);
-            check("r3  DIV/0 result", dut.regfile.regs[3], 32'd0);
+            check("r3  DIV/0 writeback suppressed", dut.regfile.regs[3], 32'h1234);
+            check("div0 trap EPC", dut.epc, 32'd12);
+            check("div0 trap CAUSE", dut.cause, 32'd1);
+        end
+    endtask
+
+    task test_edges;
+        begin
+            $display("[11] signed overflow and address-derived byte enables");
+            clear_mem;
+            // LUI shifts imm21 by 11: 0x100000 << 11 = 0x80000000 (INT_MIN).
+            imem[0] = UF(BRAD_OP_LUI, 5'd1, 21'h100000);
+            imem[1] = RI(BRAD_OP_ADDI, 5'd2, 5'd0, 16'hFFFF);       // -1
+            imem[2] = RRR(BRAD_OP_DIV,  5'd3, 5'd1, 5'd2);
+            imem[3] = RRR(BRAD_OP_REM,  5'd4, 5'd1, 5'd2);
+            imem[4] = HALT();
+            reset_core;
+            run(40);
+            check("INT_MIN / -1 saturates", dut.regfile.regs[3], 32'h80000000);
+            check("INT_MIN % -1 is zero",   dut.regfile.regs[4], 32'd0);
+
+            clear_mem;
+            imem[0] = RI(BRAD_OP_ADDI, 5'd1, 5'd0, 16'h0012);
+            imem[1] = RI(BRAD_OP_ADDI, 5'd2, 5'd0, 16'h3456);
+            // SB at byte 1 and SH at byte 2 of word 0 must land in their
+            // own lanes, not always in lane 0.
+            imem[2] = SI(BRAD_OP_SB, 5'd1, 5'd0, 16'd1);
+            imem[3] = SI(BRAD_OP_SH, 5'd2, 5'd0, 16'd2);
+            imem[4] = HALT();
+            reset_core;
+            run(40);
+            // byte 0 untouched, byte 1 = SB's 0x12, bytes 2-3 = SH's 0x3456
+            check("SB/SH byte enables follow address", dmem[0], 32'h34561200);
+
+            clear_mem;
+            imem[0] = RI(BRAD_OP_ADDI, 5'd2, 5'd0, 16'h3456);
+            // Byte offset 3 straddles two words: unaligned fault, no write.
+            imem[1] = SI(BRAD_OP_SH, 5'd2, 5'd0, 16'd3);
+            imem[2] = HALT();
+            fault_seen = 1'b0;
+            reset_core;
+            run(30);
+            check("unaligned SH faults", fault_seen, 32'd1);
+            check("unaligned SH writes nothing", dmem[0], 32'd0);
+            check("unaligned trap CAUSE", dut.cause, 32'd3);
         end
     endtask
 
@@ -427,6 +477,7 @@ module tb_brad_core;
         test_fwd;
         test_div;
         test_fault;
+        test_edges;
 
         $display("");
         $display("=== BRADCORE EXECUTION SUMMARY ===");

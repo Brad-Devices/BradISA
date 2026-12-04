@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- BradISA V2 VHDL Package
--- 6-bit opcode, 32 registers, 7 formats, 50 instructions.
+-- 6-bit opcode, 32 registers, 50 instructions.  Seven instruction formats
+-- plus the SP code used for NOP/RET/FENCE (eight format codes in all).
 -- Every instruction is exactly 32 bits.
 --
 -- Field layout (all formats):
@@ -77,6 +78,32 @@ package bradisa_pkg is
     constant OP_AMOSWAP_W : std_logic_vector(5 downto 0) := "111010";
     constant OP_AMOADD_W  : std_logic_vector(5 downto 0) := "111011";
 
+    -- Format codes.  SP is the eighth code: NOP, RET and FENCE carry no
+    -- operand fields and reuse it.
+    -- Prefixed SLOT_ because VHDL is case-insensitive: FMT_RRR would be the
+    -- same identifier as the core's local fmt_rrr signal.
+    constant SLOT_FMT_RRR : std_logic_vector(2 downto 0) := "000";
+    constant SLOT_FMT_RI  : std_logic_vector(2 downto 0) := "001";
+    constant SLOT_FMT_SI  : std_logic_vector(2 downto 0) := "010";
+    constant SLOT_FMT_BR  : std_logic_vector(2 downto 0) := "011";
+    constant SLOT_FMT_IJ  : std_logic_vector(2 downto 0) := "100";
+    constant SLOT_FMT_JMP : std_logic_vector(2 downto 0) := "101";
+    constant SLOT_FMT_U   : std_logic_vector(2 downto 0) := "110";
+    constant SLOT_FMT_SP  : std_logic_vector(2 downto 0) := "111";
+
+    -- Exception cause codes (docs/06-exceptions.md).  The ISA defines no
+    -- divide-error cause, so DIV/0 takes cause 1 like an undefined opcode.
+    constant CAUSE_UNDEF_INSN : std_logic_vector(31 downto 0) := x"00000001";
+    constant CAUSE_UNALIGNED  : std_logic_vector(31 downto 0) := x"00000003";
+    constant EXC_UNDEF_INSN   : std_logic_vector(31 downto 0) := x"00000004";
+    constant EXC_UNALIGNED    : std_logic_vector(31 downto 0) := x"0000000C";
+
+    -- One exhaustive slot table: {reserved, reg_we, format}.  A range check
+    -- can leave a hole that silently executes as a NOP; every one of the 64
+    -- six-bit slots is listed here instead.  brad_decode.v carries the same
+    -- table and tb_decode_coverage checks both independently.
+    function slot_info(op : std_logic_vector(5 downto 0)) return std_logic_vector;
+
     -- Register numbers (5-bit, 32 registers; ABI per bradisa_spec.tex 3.2)
     constant REG_R0 : std_logic_vector(4 downto 0) := "00000";
     constant REG_A0 : std_logic_vector(4 downto 0) := "00001";
@@ -109,6 +136,45 @@ package bradisa_pkg is
 end package bradisa_pkg;
 
 package body bradisa_pkg is
+
+    function slot_info(op : std_logic_vector(5 downto 0)) return std_logic_vector is
+        constant RRR_W : std_logic_vector(4 downto 0) := '0' & '1' & SLOT_FMT_RRR;
+        constant NOP   : std_logic_vector(4 downto 0) := '0' & '0' & SLOT_FMT_RRR;
+        constant RI_W  : std_logic_vector(4 downto 0) := '0' & '1' & SLOT_FMT_RI;
+        constant SI_N  : std_logic_vector(4 downto 0) := '0' & '0' & SLOT_FMT_SI;
+        constant BR_N  : std_logic_vector(4 downto 0) := '0' & '0' & SLOT_FMT_BR;
+        constant JMP_N : std_logic_vector(4 downto 0) := '0' & '0' & SLOT_FMT_JMP;
+        constant JAL_W : std_logic_vector(4 downto 0) := '0' & '1' & SLOT_FMT_JMP;
+        constant IJ_W  : std_logic_vector(4 downto 0) := '0' & '1' & SLOT_FMT_IJ;
+        constant U_W   : std_logic_vector(4 downto 0) := '0' & '1' & SLOT_FMT_U;
+        constant SP_N  : std_logic_vector(4 downto 0) := '0' & '0' & SLOT_FMT_SP;
+        constant RES   : std_logic_vector(4 downto 0) := '1' & '0' & SLOT_FMT_SP;
+        constant BAD   : std_logic_vector(4 downto 0) := (others => 'X');
+        variable code : integer;
+    begin
+        code := to_integer(unsigned(op));
+        case code is
+            when 0                                     => return NOP;
+            when 1|2|3|4|5|6|7|8|9|10|11|12|13|14       => return RRR_W;
+            when 15                                    => return RES;
+            when 16|17|18|19|20|21|22|23|24             => return RI_W;
+            when 25|26|27|28|29|30|31                  => return RES;
+            when 32|33|34                              => return RI_W;  -- loads
+            when 35|36|37                              => return SI_N;  -- stores
+            when 38|39                                 => return RES;
+            when 40|41                                 => return U_W;
+            when 42                                    => return JMP_N;
+            when 43|44                                 => return JAL_W;
+            when 45                                    => return IJ_W;
+            when 46|47                                 => return SP_N;
+            when 48|49|50|51|52|53|54|55               => return BR_N;
+            when 56|57|58|59                           => return RRR_W; -- AMO
+            when 60|61|62|63                           => return RES;
+            -- A slot missing from the table is a bug, not a NOP.
+            when others                                => return BAD;
+        end case;
+    end function;
+
     function sext16(v : std_logic_vector(15 downto 0)) return std_logic_vector is
     begin
         return (31 downto 16 => v(15)) & v;

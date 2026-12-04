@@ -23,8 +23,20 @@ jobs:
           out=$(vvp tb.out)
           printf '%s\n' "$out"
           grep -q '^PASS$' <<< "$out" || { echo "tb did not report PASS"; exit 1; }
-      - name: Compile + simulate tb_brad_isa (all 16 opcodes)
-        # tb_brad_core runs ADDI, BNZ and JMP only.  That is how ADD/SUB/MUL/
+      - name: Compile + simulate tb_decode_coverage (64 slots)
+        # This gate checks *which* slot decodes to *which* format, not merely
+        # that 64 cycles elapsed.  A decoder that NOPs all 50 assigned opcodes
+        # fails here; the old version could not fail by construction.
+        run: |
+          cd rtl/verilog
+          iverilog -g2012 -Wall -s tb_decode_coverage -o decode.out \
+            tb_decode_coverage.v bradisa_defines.v brad_decode.v
+          out=$(vvp decode.out)
+          printf '%s\n' "$out"
+          grep -q 'RESULT: PASS -- 50 assigned, 14 reserved' <<< "$out" \
+            || { echo "decode coverage gate did not report PASS"; exit 1; }
+      - name: Compile + simulate tb_brad_isa (V2 opcode set)
+        # tb_brad_core covers a narrower set.  That is how ADD/SUB/MUL/
         # AND/OR/XOR/SHL/SHR shipped broken while CI stayed green, so the
         # regression that exercises every opcode the core implements has to be
         # the one gating releases.
@@ -52,7 +64,7 @@ jobs:
             brad_core.vhd falcon_lite_core.vhd kestrel_core.vhd tb_brad_core.vhd
           ghdl -e --std=08 tb_brad_core
           ghdl -r --std=08 tb_brad_core --assert-level=warning
-      - name: Analyze, elaborate, simulate tb_brad_isa (all 16 opcodes)
+      - name: Analyze, elaborate, simulate tb_brad_isa (V2 opcode set)
         # The Verilog tree has the same regression.  Both trees must exercise
         # every opcode, or they drift and only one of them is trustworthy.
         run: |
@@ -78,6 +90,18 @@ jobs:
         run: make -C rtl/fpga boot_rom_check
       - name: tb_brad_isa_prog.mem is byte-identical to tb_brad_isa.s
         run: make -C rtl/asm check
+
+  gates:
+    name: Gate scripts (RTL + ISA drift)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install iverilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - name: RTL gate -- 64/64 slots, execution and ISA testbenches
+        run: python3 tools/check_rtl.py
+      - name: ISA drift gate -- defines, C header, assembler table
+        run: python3 tools/check_isa_drift.py
 
   fpga:
     name: FPGA (Tang Nano 9K / yosys synth_gowin)
