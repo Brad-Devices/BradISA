@@ -10,7 +10,7 @@ Three receipts, all mechanical:
      roles, write enable and reserved flag of each one against an independent
      table: 50 assigned, 14 reserved, 0 failures.  A decoder that NOPs every
      slot fails this gate.
-  3. tb_brad_core (64 execution checks) and tb_brad_isa (28 checks) pass.
+  3. tb_brad_core (70 execution checks) and tb_brad_isa (28 checks) pass.
 
 Run directly:
 
@@ -101,7 +101,7 @@ def main():
              "RESULT: PASS -- 50 assigned, 14 reserved, every slot checked"])
         ok = compile_and_run(
             "core-execution", core_sources, tmp,
-            ["checks: 64", "errors: 0", "RESULT: PASS"]) and ok
+            ["checks: 70", "errors: 0", "RESULT: PASS"]) and ok
         ok = compile_and_run(
             "full-isa", isa_sources, tmp,
             ["ISA checks run   : 28", "ISA checks failed : 0", "PASS"],
@@ -109,7 +109,7 @@ def main():
 
     if not ok:
         sys.exit("check_rtl: FAIL")
-    print("check_rtl: PASS -- 64/64 slots, 64 execution checks, 28 ISA checks")
+    print("check_rtl: PASS -- 64/64 slots, 70 execution checks, 28 ISA checks")
 
 
 if __name__ == "__main__":

@@ -452,10 +452,16 @@ begin
                 v_mem_we := '1';
             end if;
             if d_opcode = OP_SH then
-                v_store_data := x"0000" & d_rs2_val(15 downto 0);
+                -- Data is lane-aligned as well as the enables: the memory
+                -- port takes wdata[23:16]/[31:24] for lanes 2/3.
+                v_store_data := std_logic_vector(shift_left(
+                    unsigned(x"0000" & d_rs2_val(15 downto 0)),
+                    to_integer(unsigned(v_addr(1 downto 0)) & "000")));
                 v_mem_be     := std_logic_vector(shift_left(unsigned'("0011"), to_integer(unsigned(v_addr(1 downto 0)))));
             elsif d_opcode = OP_SB then
-                v_store_data := x"000000" & d_rs2_val(7 downto 0);
+                v_store_data := std_logic_vector(shift_left(
+                    unsigned(x"000000" & d_rs2_val(7 downto 0)),
+                    to_integer(unsigned(v_addr(1 downto 0)) & "000")));
                 v_mem_be     := std_logic_vector(shift_left(unsigned'("0001"), to_integer(unsigned(v_addr(1 downto 0)))));
             elsif d_opcode = OP_AMOADD_W then
                 v_store_data := std_logic_vector(unsigned(dmem_rdata) + unsigned(d_rs2_val));

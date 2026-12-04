@@ -174,10 +174,12 @@ module brad_execute (
             ex_mem_req = 1'b1;
             ex_mem_we  = is_store || is_amo_store;
             if (dec_opcode == BRAD_OP_SH) begin
-                ex_store_data = {16'd0, dec_rs2_val[15:0]};
+                // Data is lane-aligned as well as the enables: the memory
+                // port takes wdata[23:16]/[31:24] for lanes 2/3.
+                ex_store_data = {16'd0, dec_rs2_val[15:0]} << {addr_calc[1:0], 3'b000};
                 ex_mem_be     = 4'b0011 << addr_calc[1:0];
             end else if (dec_opcode == BRAD_OP_SB) begin
-                ex_store_data = {24'd0, dec_rs2_val[7:0]};
+                ex_store_data = {24'd0, dec_rs2_val[7:0]} << {addr_calc[1:0], 3'b000};
                 ex_mem_be     = 4'b0001 << addr_calc[1:0];
             end else if (dec_opcode == BRAD_OP_AMOADD_W) begin
                 ex_store_data = dmem_rdata + dec_rs2_val;
