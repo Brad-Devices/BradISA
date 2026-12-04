@@ -89,7 +89,8 @@ begin
             imem_addr => imem_addr, imem_rdata => imem_rdata,
             dmem_addr => dmem_addr, dmem_req => dmem_req,
             dmem_we => dmem_we, dmem_be => open, dmem_wdata => dmem_wdata,
-            dmem_rdata => dmem_rdata, fault => open
+            dmem_rdata => dmem_rdata, fault => open,
+            epc => open, cause => open
         );
 
     -- Index reads are guarded with is_x: the address buses are undefined

@@ -90,7 +90,7 @@ Layer 0 — BradISA CPU assembler        (the missing bridge)
     THIS IS THE NEXT ACTUAL WORK — cheap, testable, unblocks everything
 
 Layer 1 — LLVM backend ("Brad" target) (the moat)
-    TableGen: 32 GPRs, 5-bit fields, 7 formats (V2), BR/JMP offsets ×4, MSRs via intrinsics
+    TableGen: 32 GPRs, 5-bit fields, 7 formats + SP code (V2), BR/JMP offsets ×4, MSRs via intrinsics
     legalization: scalar float → VSET vector file (ISA philosophy, enforced)
     gates: V2 atomics/branches/immediates landed FIRST (see §2.2)
     win: clang -target brad → the ocean opens, G5 flips from weakness to moat

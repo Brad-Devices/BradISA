@@ -1,8 +1,8 @@
 # BradISA V2 — Encoding Growth Proposal
 
-**Status: PROPOSAL. Nothing in this document has been applied.**
-**Date: Oct 2026**
-**Scope: `src/spec/bradisa_spec.tex` §2 (Register File), §3 (Instruction Formats), §4 (Instruction Set), and the `BRADISA_VS_RISCV.md` §2.1 decode claim.**
+**Status: DECISION RECORD — the encoding and register-file decisions below are APPLIED.** V2's 6-bit opcode, 32 registers, 50 assigned slots and 14 reserved slots ship in `rtl/verilog/bradisa_defines.v`, `include/brad/bradisa.h`, `tools/bradasm` and both HDL cores. This document is kept as the rationale, not as the encoding authority: where it disagrees with those files, the files win.
+**Date: Oct 2026 (ratified and applied in the V2 tree)**
+**Scope: `spec/bradisa_spec.tex` §2 (Register File), §3 (Instruction Formats), §4 (Instruction Set), and the `BRADISA_VS_RISCV.md` §2.1 decode claim.**
 
 ---
 
@@ -116,9 +116,14 @@ The vector core already has a 5-bit opcode, a 5-bit register address width and
 V2 ports the vector core's proven encoding to the scalar side, and the argument
 becomes consistency rather than novelty.
 
-## 4. Proposed V2 opcode map
+## 4. Proposed V2 opcode map (superseded sketch)
 
-64 slots. Reserved ranges are stated, not left blank.
+The map below is the document's original eight-bit sketch. It is **not** the
+encoding that shipped: V2 has a six-bit opcode field, so only `0x00-0x3F` is
+encodable and the `0x40-0x5F` / `0x60-0x63` rows never existed in silicon or
+RTL. The applied 50-assigned / 14-reserved map is in
+`rtl/verilog/bradisa_defines.v`. It is kept here because the group boundaries
+in it explain why the applied map puts atomics at `0x38-0x3B`.
 
 ```
 0x00-0x0F  ALU, register-register        (12 used, 4 reserved)
@@ -281,8 +286,8 @@ and the second one must be extended, not merely satisfied.
 - If the ABI decision (§6) lands on **V2-C, keep 16 registers**, then the opcode
   growth is still required but the register fields stay 4-bit, and every V1
   format above keeps its register widths. The opcode map is unaffected.
-- If atomics are deferred past V2, the `0x50` range absorbs them and 6 bits
-  remains the right width.
+- If atomics are deferred past V2, a future version may extend the field;
+  six bits end at `0x3F`, so `0x50` is not a range in the applied V2 map.
 - Nothing in this proposal should be applied to `bradisa_spec.tex` without §6
   answered first, because the register-width answer changes the format table.
 

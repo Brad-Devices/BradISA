@@ -30,6 +30,7 @@ module brad_execute (
     output reg  [31:0]  ex_result,
     output reg          ex_reg_we,
     output reg          ex_illegal,
+    output reg          ex_unaligned,   // SH straddling two memory words
     // Data memory request
     output reg  [31:0]  ex_addr,
     output reg          ex_mem_req,
@@ -57,6 +58,16 @@ module brad_execute (
                         (dec_opcode == BRAD_OP_AMOSWAP_W) ||
                         (dec_opcode == BRAD_OP_AMOADD_W);
     wire is_mem = is_load || is_store || is_amo;
+
+    // ─── Faults ───────────────────────────────────────────────────────────
+    // A trapping instruction must leave no trace: no destination write, no
+    // memory request, no branch.  Divide-by-zero and a halfword that straddles
+    // two memory words join the undefined-opcode fault here, so the single
+    // `ex_fault` decision covers all three consistently.
+    wire [31:0] addr_calc = dec_rs1_val + dec_imm;
+    wire div_fault  = op_rrr && !is_amo && alu_div_zero;
+    wire sh_cross   = (dec_opcode == BRAD_OP_SH) && (addr_calc[1:0] == 2'b11);
+    wire ex_fault   = dec_undef || div_fault || sh_cross;
 
     // ─── ALU ──────────────────────────────────────────────────────────────
     wire [31:0] alu_result;
@@ -102,9 +113,10 @@ module brad_execute (
         // Defaults: no write, no memory, no branch, no trap.
         ex_rd         = dec_rd;
         ex_result     = 32'd0;
-        ex_reg_we     = dec_reg_we && dec_valid && !dec_undef;
-        ex_illegal    = dec_undef;
-        ex_addr       = dec_rs1_val + dec_imm;
+        ex_reg_we     = dec_reg_we && dec_valid && !ex_fault;
+        ex_illegal    = dec_valid && ex_fault;
+        ex_unaligned  = dec_valid && sh_cross;
+        ex_addr       = addr_calc;
         ex_mem_req    = 1'b0;
         ex_mem_we     = 1'b0;
         ex_mem_be     = 4'b0000;
@@ -114,9 +126,9 @@ module brad_execute (
 
         // Result select
         if (op_rrr && !is_amo) begin
+            // div_zero is handled by ex_fault above; the ALU already returns
+            // zero, which is now discarded instead of being written back.
             ex_result = alu_result;
-            if (alu_div_zero)
-                ex_illegal = 1'b1;
         end else if (dec_opcode == BRAD_OP_ADDI) begin
             ex_result = dec_rs1_val + dec_imm;
         end else if (dec_opcode == BRAD_OP_ANDI) begin
@@ -154,16 +166,19 @@ module brad_execute (
             ex_result = 32'd0;                  // 0 = success
         end
 
-        // Memory request
-        if (is_mem) begin
+        // Memory request.  The dmem port is one 32-bit word with four byte
+        // enables, so SB touches one lane and SH two, selected by the low
+        // address bits.  SH at byte offset 3 straddles two words; that is a
+        // fault (sh_cross above), not a silent one-byte store.
+        if (is_mem && !ex_fault) begin
             ex_mem_req = 1'b1;
             ex_mem_we  = is_store || is_amo_store;
             if (dec_opcode == BRAD_OP_SH) begin
                 ex_store_data = {16'd0, dec_rs2_val[15:0]};
-                ex_mem_be     = 4'b0011;
+                ex_mem_be     = 4'b0011 << addr_calc[1:0];
             end else if (dec_opcode == BRAD_OP_SB) begin
                 ex_store_data = {24'd0, dec_rs2_val[7:0]};
-                ex_mem_be     = 4'b0001;
+                ex_mem_be     = 4'b0001 << addr_calc[1:0];
             end else if (dec_opcode == BRAD_OP_AMOADD_W) begin
                 ex_store_data = dmem_rdata + dec_rs2_val;
                 ex_mem_be     = 4'b1111;
@@ -187,13 +202,15 @@ module brad_execute (
             branch_target = dec_rs1_val;        // link register, read as rs1
         end
 
-        // A non-valid slot issues nothing.
-        if (!dec_valid) begin
+        // A fault, or a non-valid slot, issues nothing.  This is the writeback
+        // suppression a fault needs: the ALU's zero result must not land in
+        // the destination register when DIV/REM trapped.
+        if (!dec_valid || ex_fault) begin
             ex_reg_we     = 1'b0;
             ex_mem_req    = 1'b0;
             ex_mem_we     = 1'b0;
+            ex_mem_be     = 4'b0000;
             branch_taken  = 1'b0;
-            ex_illegal    = 1'b0;
         end
     end
 

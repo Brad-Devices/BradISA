@@ -18,6 +18,11 @@ module brad_alu (
     wire signed [31:0] b_s = b;
     wire        [63:0] mul64 = {32'd0, a} * {32'd0, b};
 
+    // INT_MIN / -1 has no representable signed quotient.  Verilog leaves the
+    // result unspecified (often X), so special-case it: DIV saturates to
+    // INT_MIN and REM returns 0, the same convention the VHDL tree uses.
+    wire div_overflow = (a == 32'h80000000) && (b == 32'hFFFFFFFF);
+
     always @(*) begin
         result   = 32'd0;
         div_zero = 1'b0;
@@ -34,6 +39,8 @@ module brad_alu (
                 end else begin
                     result = a_s / b_s;
                 end
+                // INT_MIN / -1 has no representable quotient; saturate.
+                if (div_overflow) result = 32'h80000000;
             end
             BRAD_OP_DIVU: begin
                 if (b == 32'd0) begin
@@ -50,6 +57,8 @@ module brad_alu (
                 end else begin
                     result = a_s % b_s;
                 end
+                // INT_MIN % -1 is 0, not an undefined remainder.
+                if (div_overflow) result = 32'd0;
             end
             BRAD_OP_REMU: begin
                 if (b == 32'd0) begin

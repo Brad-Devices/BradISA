@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // BradISA V2 -- Verilog RTL Package
-// 6-bit opcode, 32 registers, 7 formats, 50 instructions.
+// 6-bit opcode, 32 registers, 50 instructions.  Seven instruction formats
+// plus the SP code used for NOP/RET/FENCE (eight format codes in all).
 // Every instruction is exactly 32 bits.
 //
 // Field layout (all formats):
@@ -72,7 +73,8 @@ localparam BRAD_OP_JALR   = 6'h2D;
 localparam BRAD_OP_RET    = 6'h2E;
 localparam BRAD_OP_FENCE  = 6'h2F;
 
-// Branches (0x30-0x3F): 8 used, 8 reserved
+// Branches (0x30-0x37): 8 used.  Atomics take 0x38-0x3B below;
+// 0x3C-0x3F are the reserved extension escape.
 localparam BRAD_OP_BEQ    = 6'h30;
 localparam BRAD_OP_BNE    = 6'h31;
 localparam BRAD_OP_BLT    = 6'h32;
@@ -83,15 +85,18 @@ localparam BRAD_OP_BZ     = 6'h36;
 localparam BRAD_OP_BNZ    = 6'h37;
 // 0x38-0x3F reserved
 
-// Atomics (0x38-0x3B): 4 used, 0 reserved (0x3C-0x3F reserved separately)
+// Atomics (0x38-0x3B): 4 used
 localparam BRAD_OP_LR_W       = 6'h38;
 localparam BRAD_OP_SC_W       = 6'h39;
 localparam BRAD_OP_AMOSWAP_W  = 6'h3A;
 localparam BRAD_OP_AMOADD_W   = 6'h3B;
 // 0x3C-0x3F reserved (extension escape)
 
-// 0x50-0x5F reserved (extension space)
-// 0x60-0x63 vector escape (reserved)
+// The opcode field is six bits, so the whole encodable space ends at 0x3F.
+// The 0x50-0x5F / 0x60-0x63 ranges in BRADISA_V2_ENCODING_PROPOSAL.md §4
+// belong to that document's original eight-bit sketch and were never part of
+// the applied V2 encoding.  Do not reintroduce them here: an extension needs
+// a wider opcode field, which is a new ISA version, not a reserved range.
 
 // ─── Register numbers (5-bit, 32 registers) ─────────────────
 // The ABI is the one published in bradisa_spec.tex §3.2 and
@@ -181,6 +186,14 @@ localparam BRAD_EXC_UNALIGNED  = 32'h0000000C;
 localparam BRAD_EXC_PRIVILEGE  = 32'h00000010;
 localparam BRAD_EXC_SYSCALL    = 32'h00000014;
 localparam BRAD_EXC_TIMER      = 32'h00000018;
+
+// ─── Exception cause codes (docs/06-exceptions.md) ─────────
+localparam [31:0] BRAD_CAUSE_UNDEF_INSN  = 32'd1;
+localparam [31:0] BRAD_CAUSE_UNALIGNED   = 32'd3;
+// The ISA defines no divide-error cause.  A divide by zero therefore takes
+// the undefined-instruction vector with cause 1, as the only defined cause
+// for an instruction that cannot complete.  A dedicated cause is a V3
+// decision, not something to invent in RTL.
 
 // ─── MSR indices ────────────────────────────────────────────
 localparam BRAD_MSR_STATUS    = 3'd0;
