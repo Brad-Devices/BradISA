@@ -166,9 +166,14 @@ Notes:
 - **U and IJ are new formats, not new opcodes.** The decoder still sees one flat
   64-entry table; formats are documentation of bit layout, not a decode level.
 
-## 6. DECISION REQUIRED — the register file and the ABI
+## 6. RESOLVED — the register file and the ABI
 
-**This is not decided by this proposal and needs an explicit answer.**
+**Resolved as applied:** 32 five-bit-wide GPRs, eight argument registers
+(`a0`-`a7` = r1-r8), six temporaries, eleven callee-saved registers, link
+register `r15`, stack pointer `r27`. The canonical map is
+`BRADISA_V2_ABI.md`; the rationale below is retained as the decision record,
+not as an open question. The options and recommendation are left in place so
+the choice can be audited.
 
 Option A as originally framed was the opcode field. The register file is a
 separate and larger decision, and the ABI as currently written is the more
@@ -288,15 +293,18 @@ and the second one must be extended, not merely satisfied.
   format above keeps its register widths. The opcode map is unaffected.
 - If atomics are deferred past V2, a future version may extend the field;
   six bits end at `0x3F`, so `0x50` is not a range in the applied V2 map.
-- Nothing in this proposal should be applied to `bradisa_spec.tex` without §6
-  answered first, because the register-width answer changes the format table.
+- §6 is answered: the applied encoding uses 32 registers and the eight-
+  argument ABI. Any reopening would be a new ISA version, not a reinterpretation
+  of V2's register fields.
 
 ---
 
 ## What this is, and what it is not
 
-This is a **DESIGNED** proposal. It changes a published ISA encoding, so it is
-a bigger commitment than dropping a memory tier.
+This was a **DESIGNED** proposal; the encoding and register-file decisions in
+it are now **SHIPPED** in the V2 RTL, C header and assembler. It changed a
+published ISA encoding, so it was a bigger commitment than dropping a memory
+tier.
 
 What it buys, stated honestly: **an ISA that LLVM can target at all.** Right now
 the toolchain strategy's headline claim — that the LLVM backend is the moat — is
@@ -308,7 +316,7 @@ engineer-year effort for the integer subset alone, followed by the vector
 selection problem, which is the hardest part and is deliberately not in scope
 here.
 
-The next receipt after this one is not a TableGen target. It is the RTL
-implementing `LUI`, `AUIPC` and `JALR`, passing the behavioural testbench, with
-`bradasm` regenerating every encoding from assembly. Only after that does
-TableGen make sense.
+That first receipt now exists: the RTL implements `LUI`, `AUIPC` and `JALR`,
+the behavioural testbenches pass in both HDL trees, and `bradasm` regenerates
+every encoding from assembly. The TableGen backend is still the next, unbuilt
+step.
