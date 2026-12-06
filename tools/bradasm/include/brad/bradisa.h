@@ -7,12 +7,15 @@
 /* ─── Architecture Identification ─── */
 
 #define BRAD_ISA_NAME            "BradISA"
-#define BRAD_ISA_VERSION_MAJOR   1
+#define BRAD_ISA_VERSION_MAJOR   2
 #define BRAD_ISA_VERSION_MINOR   0
 #define BRAD_ISA_V1              0x0100
 #define BRAD_ISA_V2              0x0200
 
-#define BRAD_ISA_STRING          "BradISA V1"
+#define BRAD_ISA_STRING          "BradISA V2"
+
+/* The V1 macros further down are retained for the legacy cycle emulator only.
+ * They are not the canonical ABI.  New code uses the BRAD_V2_* block below. */
 
 /* ─── Data Model ─── */
 

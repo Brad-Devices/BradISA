@@ -1,14 +1,17 @@
-# BradISA V1 -- FPGA Implementation Guide
+# BradISA V2 -- FPGA Implementation Guide
 
 ## Overview
 
-This directory contains synthesisable RTL (Verilog and VHDL) for the BradISA V1
-instruction set, targeting a simple 5-stage in-order Falcon pipeline:
-**Fetch → Decode → Execute → Memory → Writeback**
+This directory contains synthesisable RTL (Verilog and VHDL) for the BradISA V2
+instruction set: 6-bit opcode, 64 slots (50 assigned, 14 reserved), 32 GPRs.
+The Falcon core is **single-issue, in-order**, with three sequential stages:
+**Fetch → Decode → Writeback**, and a combinational EX between decode and WB.
 
-The design is **single-issue, in-order**, with basic RAW hazard detection
-(stall on read-after-write). Branch resolution flushes the pipeline and
-redirects fetch.
+RAW hazards are covered by forwarding from the EX and WB stages into the decode
+operand capture. This is sound under the single-cycle data-memory contract;
+the data memory is not pipelined. Branch and fault redirects flush decode and
+refill fetch. V1 RTL is not kept here -- the V1 macros in the C header serve
+only the legacy cycle emulator.
 
 ## Files
 
@@ -16,8 +19,8 @@ redirects fetch.
 src/rtl/
   verilog/            # Verilog 2001 RTL
     bradisa_defines.v   Package with opcodes and constants
-    brad_regfile.v      Register file (16 × 32-bit, sync write, async read)
-    brad_alu.v          ALU (ADD, SUB, MUL, AND, OR, XOR, SHL, SHR)
+    brad_regfile.v      Register file (32 × 32-bit, sync write, async read)
+    brad_alu.v          ALU (ADD, SUB, MUL, DIV, REM, AND, OR, XOR, shifts)
     brad_core.v         Top-level core (Falcon pipeline)
     tb_brad_core.v      Testbench (counts 1..100 with loop)
 

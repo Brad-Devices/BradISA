@@ -40,16 +40,16 @@ and the reference core that proves it fits on real fabric.
 
 ```
 spec/                  normative ISA sources and built PDFs
-  bradisa_spec.tex       V1 base ISA — encoding, exceptions, pipeline models
-  bradisa_v2_ext.tex     V2 — compressed, VSET vector, power management
-  *.pdf                  pre-built spec documents (11 pp V1, 16 pp V2)
+  bradisa_spec.tex       V2 base ISA — encoding, exceptions, pipeline models (normative)
+  bradisa_v2_ext.tex     V2 — compressed, VSET vector, power management (normative)
+  *.pdf                  pre-built spec documents for both V2 volumes
 
 docs/                  the full documentation tree
   00-index.md                   documentation index and reading order
   01-quickstart.md              orientation, first program, how to simulate
   02-data-model.md              words, bytes, address space, alignment
-  03-instruction-formats.md     RRR / RI / BR / JMP / RET encodings
-  04-base-isa.md                complete V1 opcode reference (16 instructions)
+  03-instruction-formats.md     V1 encoding families (legacy)
+  04-base-isa.md                V1 opcode reference (legacy; superseded by V2)
   05-abi.md                     calling convention, register map, stack
   06-exceptions.md              vector table, cause codes, trap flow
   07-msr-reference.md           every model-specific register (V1 + V2)
@@ -65,7 +65,7 @@ docs/                  the full documentation tree
   ISA_QUICK_REFERENCE.md        compact one-page reference card
   TOOLCHAIN_GUIDE.md            repo scope and pointers to reference implementations
 
-rtl/                   synthesisable Falcon V1 core
+rtl/                   synthesisable Falcon core implementing BradISA V2
   verilog/               Verilog 2001 RTL
   vhdl/                  VHDL-2008 RTL (same design)
   fpga/                  Vivado + Quartus build scripts and constraints
@@ -73,15 +73,22 @@ rtl/                   synthesisable Falcon V1 core
 
 ## The spec, briefly
 
-BradISA V1 is a **32-bit fixed-width RISC ISA**:
+BradISA V2 is a **32-bit fixed-width RISC ISA**:
 
-- 16 general-purpose 32-bit registers (r0 = hardwired zero)
-- 16 base opcodes; three primary instruction formats (RRR, RI, BR, JMP, RET)
-- Two privilege levels (User, Supervisor); vectored exception model
-- Vector extension (VSET) — 32 × 256-bit fixed-length SIMD, all FP lives here
+- 32 general-purpose 32-bit registers; r0 is hardwired zero, r15 is the link register
+- 6-bit opcode: 64 slots, 50 assigned and 14 reserved; seven instruction formats
+  plus the SP code for NOP/RET/FENCE. Every instruction is exactly 32 bits
+- In-order single-issue Falcon reference core; vectored exception vectors are
+  defined, with only the undefined-opcode and fault entries implemented in RTL
+- Vector extension (VSET) lives in the separate vector file, not the scalar pipe
+
+**V2 supersedes V1 in full.** There is no binary compatibility: every encoding
+changed, and V1 binaries are not valid V2 programs. The V1 macros in
+`include/brad/bradisa.h` exist only for the legacy cycle emulator. The
+publisher-visible contract is `bradisa_spec.tex` plus the V2 reference RTL.
 
 The full architectural model (`ARCHITECTURE_REFERENCE_MODEL.md`) is the
-normative companion to the LaTeX specs.
+companion to the LaTeX specs.
 
 ## The V2 extensions
 
@@ -92,13 +99,14 @@ normative companion to the LaTeX specs.
 
 ## The RTL
 
-A complete, synthesisable 5-stage **Falcon** core (single-issue, in-order) targeting:
+A synthesisable, single-issue in-order **Falcon** core implementing the V2
+encoding. The pipeline is three sequential stages (F → D → WB) with a
+combinational EX between decode and writeback; the data memory is single-cycle.
 
-- **Xilinx Artix-7** (Vivado, xc7a35ticsg324-1L) — ~300 LUTs, ~200 FFs, 1 DSP48E1, >200 MHz
-- **Intel Cyclone V** (Quartus, 5CSXFC6D6F31C6ES)
-
-Both Verilog 2001 and VHDL-2008 versions are provided with testbenches.
-See `rtl/README.md` for build and simulation instructions.
+The active board target is the **Tang Nano 9K** (`rtl/fpga/tangnano9k/`). Its
+status is DESIGNED + SYNTHESIZED + GATE-LEVEL VERIFIED — there is no bitstream,
+so no `RUNS_ON_REAL_GATES` claim. Verilog (`-g2012`) and VHDL-2008 versions are
+provided with testbenches. See `rtl/README.md` for build instructions.
 
 ## Links
 
