@@ -48,7 +48,7 @@ V2 adds four extensions:
 
 | Extension | Summary |
 |---|---|
-| Compressed | 16-bit instruction encoding — 30–40% code-size reduction |
+| Compressed | 16-bit encoding described in the V2 extension spec — **not shipped**: `bradasm` rejects `C.*` and the core has no compressed decode path |
 | VSET | Fixed 32×256-bit vector / SIMD registers, FP and integer lanes |
 | Power management | C-states, DVFS, per-unit clock-gating, PMRs |
 | Kestrel + Falcon-Lite | new core models that consume the extensions |
@@ -92,10 +92,10 @@ Already familiar? Jump to the reference:
 
 The following long-form documents in `docs/` are also part of this release and complement the numbered guides above:
 
-- `ARCHITECTURE_GUIDE.md` — Brad ISA architecture guide for developers (extended V1 + compressed + VSET)
-- `ARCHITECTURE_REFERENCE_MODEL.md` — full ARM-style architecture reference model
-- `ISA_QUICK_REFERENCE.md` — one-page V1 + V2 instruction summary
-- `TOOLCHAIN_GUIDE.md` — scope of this repo and pointers to the reference implementations
+- [`ARCHITECTURE_GUIDE.md`](ARCHITECTURE_GUIDE.md) — V2 programmer's guide: ABI, exceptions, P/E contract, two-ISA boundary
+- [`ARCHITECTURE_REFERENCE_MODEL.md`](ARCHITECTURE_REFERENCE_MODEL.md) — V2 architectural contract: state, privilege, encoding authority
+- [`ISA_QUICK_REFERENCE.md`](ISA_QUICK_REFERENCE.md) — one-page V2 card: 50 opcodes, seven 32-bit formats, ABI, MSRs, VSET
+- [`TOOLCHAIN_GUIDE.md`](TOOLCHAIN_GUIDE.md) — BradVector toolchain pointer; the CPU assembler is `bradasm` in `tools/bradasm/`
 
 ## Targets
 

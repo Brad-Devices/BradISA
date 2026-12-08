@@ -1,4 +1,10 @@
-# BradISA — Shipped Reference Toolchain Guide
+# BradVector — Shipped Reference Toolchain Guide
+
+> **Two ISAs, one repository boundary.** This guide describes the **BradVector**
+> (GPU/accelerator) software stack. The BradISA **CPU** assembler is `bradasm`,
+> bundled in `tools/bradasm/` and documented in
+> [Toolchain and Reference Implementations](11-toolchain.md). The two ISAs share
+> SPMP memory over the BradFusion Fabric; they never share instructions.
 
 > The BradVector toolchain ships *before* the silicon: everything below runs
 > today, unattended in CI, hosted on any POSIX system and in the browser via
@@ -52,7 +58,7 @@ braddev run  saxpy.bvbc            # runs across all 32 lanes; exits 0 on succes
 braddev dbg  saxpy.bvbc
 > break 4                          # break at instruction index 4
 > run                              # stops at breakpoint 4
-> regs                             # show all 16 GPRs + PC
+> regs                             # show scalar registers + PC
 > step 2                           # single-step 2 instructions
 > quit
 ```
@@ -94,10 +100,12 @@ can be set by address with symbolic context (function name, label offset).
 
 ## BVRT — SIMT Virtual Machine
 
-BVRT is a 32-lane scalar-relaxed SIMT interpreter. Each instruction executes
-in lockstep across all enabled lanes; lane masks track divergence. The VM
-exposes a flat register file (16 × 32-bit GPRs) plus 32 × 256-bit vector
-registers, matching the architectural state.
+BVRT is a 32-thread SIMT interpreter. Each instruction executes in lockstep
+across all enabled lanes; lane masks track divergence. Its published file is
+**64 × 512-bit** vector registers (V0–V63, 16 × 32-bit lanes) and **S0–S255**
+scalar registers — `bradvector.h` in the BradVector repository is the arbiter.
+The **32 × 256-bit** / 8-lane file belongs to the Kinetic CPU's VSET; it is not
+BradVector's.
 
 The host communicates through `bradlib.h`: compile → pack → session →
 launch → run → inspect registers → set breakpoints → continue → read results.
@@ -111,7 +119,7 @@ Attaches to a running BVRT device. Capabilities:
 - **Breakpoints:** up to 64 instruction-index breakpoints; enable/disable by ID.
 - **Single-step:** advance one or N instructions; each step echoes the
   executed instruction and the lane mask.
-- **Register inspect:** dump all 16 GPRs + PC at the current stop point.
+- **Register inspect:** dump the scalar registers + PC at the current stop point.
 - **Tracing mode:** optional echo of every instruction as it executes.
 
 Breakpoint IDs are stable across a debug session; disabling a breakpoint
