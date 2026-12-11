@@ -1,9 +1,11 @@
 # BradISA V2 — ABI and Register File (normative)
 
 > *Kinetic V2 scalar ABI. Normative for the compiler, the kernel's
-> `bradk_arch_v2` adapter, and every driver compiled against V2. V1 is
-> documented in `ARCHITECTURE_REFERENCE_MODEL.md` §5 and is what runs on
-> the FPGA today; this document is the target V2 does not yet ship on silicon.*
+> `bradk_arch_v2` adapter, and every driver compiled against V2. The RTL,
+> its testbenches and the Tang Nano 9K boot ROM encode V2 machine code
+> produced by `bradasm` (`tools/check_isa_drift.py` proves the RTL and the
+> assembler describe one ISA). V1 is a retired encoding with no binaries and
+> no live guide — its only trace is the legacy block in `include/brad/bradisa.h`.*
 
 ---
 
