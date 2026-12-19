@@ -54,7 +54,7 @@
 \bradtitlepage{BradISA V2}{%
   \textbf{BradISA V2}}{%
   Instruction Set Architecture Specification}{%
-  Revision 1.0 --- Kinetic Gen1 --- July 2026}
+  Revision 1.4 --- Kinetic V2 --- December 2026}
 \newpage
 
 \tableofcontents
@@ -76,6 +76,50 @@ exists once the register file grows. The cost is nil today, because no V1
 binary has ever executed on silicon; the same break after a toolchain ships
 would be a migration.
 
+\subsection{Conformance language and document authority}
+
+This specification uses a small, deliberate vocabulary. \textbf{shall} and
+\textbf{must} state a normative obligation on an implementation or on software
+that claims conformance. \textbf{should} states a recommendation that may be
+departed from only with a recorded reason. \textbf{may} states a permitted
+choice. A \emph{reserved} opcode slot is not a synonym for another instruction:
+an implementation shall raise the undefined-instruction trap (cause 1, vector
+{\tt 0x04}) when it decodes one. A \emph{canonical} encoding is the one form
+the assembler emits; where a non-canonical word decodes to the same operation
+on the shipped core, \S4.10 records the gap rather than declaring the alternate
+word conforming.
+
+Three kinds of statement appear below, and the tag on each is load-bearing:
+\begin{itemize}[nosep]
+  \item \textbf{[SPEC]} --- part of the architectural contract, checkable
+        against the specification, the RTL package, the C header and the
+        assembler table.
+  \item \textbf{[DESIGNED]} --- decided and written down, but not present in
+        the shipped Falcon-class RTL. Phoenix is a paper core; compressed
+        decode and trap indirection are in this class.
+  \item \textbf{[TARGET]} --- a quantitative design objective with no measured
+        silicon behind it. IPC, DMIPS and frequency figures are all TARGET,
+        never receipts.
+\end{itemize}
+
+The normative chain is short. This document and its companion
+\textbf{BradISA V2 Extensions} define the encoding and the functional
+contract; \textbf{BradISA V2 ABI} defines the calling convention and the trap
+frame; the Verilog package {\tt src/rtl/verilog/bradisa\_defines.v}, the C
+header {\tt include/brad/bradisa.h} and the assembler table in
+{\tt tools/bradasm/src/bradasm.c} define what the toolchain and the hardware actually
+agree on. \texttt{tools/check\_isa\_drift.py} fails if those three
+descriptions disagree on any opcode, register name, field shift or the
+fixed {\tt RET} word. Prose guides are convenience, not authority; where a
+guide and this document conflict, this document wins, and where this document
+and the drift-checked artefacts conflict, the artefacts win and this document
+is corrected.
+
+Revision 1.4 is a deeper explanation of the same V2 contract written in
+revision 1.3. It allocates no opcode, changes no field, adds no instruction,
+and upgrades no implementation-status claim. Its purpose is that an
+implementer can build decode, execute and trap entry without asking the
+author a question.
 \subsection{Why V2 exists}
 
 V1 cannot be compiled. Its RI format carries a 16-bit sign-extended immediate
@@ -137,6 +181,34 @@ Field width & Slots & Verdict \\
 \end{tabular}
 \end{table}
 
+\subsection{What V1 could not compile}
+
+The ceiling was functional, not cosmetic. With a 16-bit sign-extended
+immediate and no upper-immediate instruction, the furthest byte a load could
+reach from a base register was $\pm$32\,KiB, giving a data segment no larger
+than 64\,KiB. That rules out a heap, a linked executable and an array longer
+than 16,384 elements. With no indirect jump there were no function pointers,
+no virtual calls, no callbacks and no way to express a switch table as an
+address computation. A C compiler can be written for such an ISA, but it
+cannot emit a working general-purpose program against it.
+
+The three missing instruction groups --- atomics, compare-branches and
+LUI/AUIPC+JALR --- were symptoms of that ceiling, not independent omissions.
+An earlier review proposed five opcode bits on the reasoning that 32 slots
+were enough. Clang's integer subset alone needs 43 instructions, and V2's
+assigned set is 50; five bits are short by at least eleven slots, and closing
+that gap at five bits means reintroducing a function field the V1 design had
+explicitly rejected. Six bits fit the set and leave fourteen accounted-for
+reserved slots. The cost is one bit in every opcode field; the benefit is an
+ISA a backend can target without special cases.
+
+This is also why V2 is a clean break rather than an extension of V1. Growing
+a register field from four bits to five shifts every field above it, so no
+encoding-preserving arrangement exists. No V1 binary has executed on silicon,
+which is the only reason the break is cheap today. A guide that still teaches
+the 16-register, four-argument, architectural-PC machine is describing a
+retired encoding; the numbered V1 pages in the public repository are kept as
+history, not as the applied ISA.
 \subsection{Why six bits is not new to this project}
 
 The vector core already implements this encoding.
@@ -152,15 +224,48 @@ proven field widths to the scalar side, so the argument for the change is
 consistency between two cores already in the same repository rather than a new
 mechanism.
 
-\subsection{Data Model}
-\begin{itemize}[nosep]
-  \item \textbf{Word size:} 32 bits (4 bytes)
-  \item \textbf{Address space:} 32-bit byte-addressed
-  \item \textbf{Page size:} 4096 bytes (4\,KiB)
-  \item \textbf{Endianness:} Little-endian
-  \item \textbf{Instruction length:} 32 bits, fixed
-\end{itemize}
+\subsection{The encoder's view of the word}
 
+A backend author needs the field positions before the prose. The V2 shifts
+are fixed by the drift gate and are the same in the RTL package and the C
+header:
+
+\begin{table}[htbp]
+\centering
+\caption{Fixed V2 field positions}
+\begin{tabular}{cll}
+\toprule
+Field & Bits & Notes \\
+\midrule
+opcode & [31:26] & 6 bits; 64 slots \\
+rd / source in SI & [25:21] & 5 bits; 32 registers \\
+rs1 / base & [20:16] & 5 bits; 32 registers \\
+rs2 & [15:11] & 5 bits; 32 registers \\
+immediate / offset & [15:0] & sign-extended, except logical immediates \\
+JMP / U immediate & [20:0] & 21 bits; word offset or upper immediate \\
+RRR reserved & [10:0] & shall be zero \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The immediate width is the reason the old ``16-case decoder'' argument had to
+be retired: a 4-bit opcode leaves 28 bits for everything else, and a 16-bit
+immediate in the RI layout left neither a wide constant nor an indirect
+transfer. Growing the opcode to six bits and the register fields to five costs
+three bits per register field, and V2 pays it because the benefit is a
+compiler-targetable ISA, not a smaller decoder. The 64 slots are accounted for
+rather than left blank: 50 are assigned and 14 are explicitly reserved
+(\S4.1), so a reserved word has a defined consequence instead of becoming an
+accidental synonym.
+
+Canonical words matter for the same reason. {\tt NOP} is
+{\tt 0x00000000} and {\tt RET} is {\tt 0xB8000000}; the latter is opcode
+{\tt 0x2E} in the six-bit field shifted into bits [31:26], not the V1 word
+{\tt 0xF0000000}. {\tt FENCE} is opcode {\tt 0x2F} with every other bit zero.
+The assembler emits these words; no source file in the repository hand-types
+them. \S4.10 states where the shipped decoder currently accepts a
+non-canonical synonym instead of trapping --- a documented gap, not a second
+valid encoding.
 \subsection{Data Model}
 \begin{itemize}[nosep]
   \item \textbf{Word size:} 32 bits (4 bytes)
@@ -268,10 +373,9 @@ because the register file can afford it, because eight is the better-trodden
 count for a 32-bit integer ABI, and because every argument beyond the register
 set costs a store and a reload at both ends of every call.
 
-Sixteen callee-saved and reserved slots remain unallocated on purpose. They are
-where a vector calling convention, a software-pipeline temporaries group and
-any future banked or rotate arrangement would go, and they are named as
-reserved rather than left unassigned.
+Two slots, {\tt r30}--{\tt r31}, remain reserved on purpose: they carry no ABI
+role in V2, so a future allocation can name them without breaking the
+convention above. General-purpose code must not allocate them.
 
 \subsection{Decision record}
 
@@ -287,13 +391,25 @@ and whether to keep a read-only PC register. Both are answered above.
 \subsection{Calling Convention}
 \begin{itemize}[nosep]
   \item Arguments 0--7 are passed in {\tt r1}--{\tt r8}. Additional arguments are
-        passed on the stack, right to left.
+        passed on the stack, right to left. At the moment of {\tt CALL},
+        {\tt sp} points at the ninth argument: argument 9 is at
+        {\tt [sp+0]}, argument 10 at {\tt [sp+4]}, and so on at increasing
+        addresses, one 32-bit slot each (vector arguments follow the vector
+        ABI in the companion document). The caller reserves this stack area
+        as part of its outgoing frame, keeping {\tt sp} 16-byte aligned, and
+        the callee accounts for it as outgoing-argument space, not as its
+        own locals.
   \item Return value is placed in {\tt a0} ({\tt r1}).
   \item Callee-saved registers {\tt s0}--{\tt s10} must be preserved across
         function calls. {\tt t0}--{\tt t5} and {\tt a0}--{\tt a7} may be
         clobbered.
   \item The link register {\tt lr} holds the return address on {\tt CALL} and
-        {\tt RET}.
+        {\tt RET}. There is exactly one link register: a function that itself
+        makes a call must save {\tt lr} on the stack before the nested
+        {\tt CALL} and restore it before {\tt RET}, or the return address is
+        lost.
+  \item {\tt s0} may be used as a frame pointer by convention; it is
+        callee-saved like the other {\tt s} registers.
   \item The stack grows downward; {\tt sp} must point to the last used stack
         slot, and the stack is 16-byte aligned on entry.
   \item There is no red zone below {\tt sp}, and no leaf-function fast path that
@@ -489,6 +605,42 @@ Fixed encoding, with every non-opcode bit zero:
  +--------------------------------------------------------------+
 \end{lstlisting}
 
+\subsection{Worked field decompositions}
+
+The constructors in the C header make the field layout explicit. The table
+below walks representative instructions using field \emph{values}, not typed
+hex words: the assembler writes the bits, and the drift gate proves the
+assembler and the decoder use the same positions.
+
+\begin{table}[htbp]
+\centering
+\caption{Representative field decompositions}
+\begin{tabular}{llll}
+\toprule
+Source & Format & Field values & Rule exercised \\
+\midrule
+{\tt ADD r3,r1,r2} & RRR & op=ADD, rd=3, rs1=1, rs2=2 & bits [10:0] zero \\
+{\tt ADDI r5,r4,-8} & RI & op=ADDI, rd=5, rs1=4, imm=-8 & sext(imm16) \\
+{\tt ANDI r5,r4,0xFFF0} & RI & op=ANDI, rd=5, rs1=4, imm=0xFFF0 & zext(imm16) \\
+{\tt STW r2,[r1+16]} & SI & op=STW, rs2=2, rs1=1, imm=16 & source, not destination \\
+{\tt BZ r1,done} & BR & op=BZ, rs1=1, rs2=0, off=(done-pc-4)/4 & word offset $\times$4 \\
+{\tt CALL fn} & JMP & op=CALL, rd=lr, off=(fn-pc-4)/4 & 21-bit word offset \\
+{\tt LUI r5,0x123} & U & op=LUI, rd=5, imm21=0x123 & sext(imm) $\ll$ 11 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three details are worth stating once, because each one has produced a wrong
+backend in the past. First, the SI format places the \emph{stored value} in
+the [25:21] field; V1 called this same field {\tt rd} and said it was ignored,
+which let one bit layout mean two different things. Second, branch and jump
+offsets are word offsets: the assembler divides the byte displacement by four
+and the hardware multiplies it back, and the target is relative to
+{\tt insn\_pc + 4}, not to the branch's own address. Third, the immediate in
+{\tt ANDI}, {\tt ORI}, {\tt XORI} and {\tt SLTIU} is zero-extended; every
+other 16-bit immediate, including all loads and {\tt ADDI}, is
+sign-extended. Backends ported from an ISA that sign-extends everything have
+to be told this explicitly.
 \subsection{Two encoding defects in V1, corrected here}
 \label{sec:v1-encoding-defects}
 
@@ -618,32 +770,226 @@ Range & Group & Slots & Spare \\
 \end{tabular}
 \end{table}
 
+\subsection{Reserved slots and undefined words}
+
+The 64-slot table is complete because every unassigned slot is named. A
+backend may not treat a reserved encoding as a synonym, and an implementation
+shall signal it as an undefined instruction (cause 1) rather than executing
+an adjacent opcode:
+
+\begin{table}[htbp]
+\centering
+\caption{The fourteen reserved slots}
+\begin{tabular}{cll}
+\toprule
+Slots & Group & Consequence \\
+\midrule
+{\tt 0x0F} & ALU register-register & undefined, cause 1 \\
+{\tt 0x19}--{\tt 0x1F} & ALU register-immediate & undefined, cause 1 \\
+{\tt 0x26}--{\tt 0x27} & load / store & undefined, cause 1 \\
+{\tt 0x3C}--{\tt 0x3F} & extension escape & reserved for extensions; currently undefined \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The extension escape is different in kind from the other twelve slots: it is
+reserved \emph{for} a defined future class, not merely spare. The base
+specification states that the vector unit occupies this range with a class
+field below the opcode; the companion VSET document gives the class and
+function tables. An implementation that decodes a slot in this range without
+implementing the extension still traps undefined. The two descriptions of
+where the vector class field sits are a documented open item in the repo;
+neither one changes the scalar opcode map or the \S4.1 accounting.
+
+Non-canonical words are a separate issue. The canonical forms emitted by
+{\tt bradasm} are the only words this specification certifies. A word with
+non-zero RRR reserved bits, a non-zero {\tt JMP} {\tt rd} field, or extra bits
+on {\tt RET}/{\tt FENCE} currently decodes as its opcode synonym on the
+shipped core because decode selects by opcode alone. \S4.10 records that as a
+conformance gap; it is not permission for software to emit those words.
 \subsection{ALU Operations}
 
 Register-register ALU instructions use the RRR format. Register-immediate ALU
-instructions use RI. Shift amounts use only the bottom five bits of the source
-(0--31), in both forms.
+instructions use RI. Conventions for every instruction in this subsection:
 
-Division and remainder are newly defined in V2 and raise an exception on a zero
-divisor rather than returning a defined value, because the alternative is a
-silent wrong answer.
+\begin{itemize}[nosep]
+  \item All arithmetic is modulo $2^{32}$ unless a wider result is stated
+        ({\tt MULHU}). There are no condition-code flags: no instruction sets
+        or reads a carry, zero, or overflow flag, and branches compare
+        registers directly.
+  \item A write to {\tt r0} is discarded; a read of {\tt r0} always yields 0.
+  \item Shift amounts use only the bottom five bits of the source
+        (0--31), in both forms. Upper bits of a shift count are ignored, not
+        trapped.
+\end{itemize}
 
+Register-register forms ({\tt rd, rs1, rs2}):
+
+\begin{itemize}[nosep]
+  \item {\tt NOP} ({\tt 0x00}): no operation, writes no register. The canonical
+        encoding is {\tt 0x00000000}.
+  \item {\tt ADD} / {\tt SUB}: {\tt rd $\leftarrow$ rs1 $+$ rs2} /
+        {\tt rs1 $-$ rs2}, modulo $2^{32}$.
+  \item {\tt MUL}: low 32 bits of {\tt rs1 $\times$ rs2}. {\tt MULHU}: bits
+        [63:32] of the unsigned product.
+  \item {\tt DIV} / {\tt DIVU}: signed / unsigned quotient, truncated toward
+        zero. {\tt REM} / {\tt REMU}: signed / unsigned remainder, with the
+        sign of the dividend in the signed forms (i.e.\
+        {\tt rs1 $=$ (rs1/rs2)$\times$rs2 $+$ REM}).
+  \item {\tt AND} / {\tt OR} / {\tt XOR}: bitwise operations on {\tt rs1},
+        {\tt rs2}.
+  \item {\tt SHL} / {\tt SHR} / {\tt SAR}: {\tt rs1} shifted left, logically
+        right, or arithmetically right (sign-extended) by {\tt rs2[4:0]}.
+\end{itemize}
+
+Division corner cases, stated because every one of them is reachable from
+compiled code:
+
+\begin{itemize}[nosep]
+  \item Divisor zero ({\tt DIV}, {\tt DIVU}, {\tt REM}, {\tt REMU}): traps to
+        the undefined-instruction vector ({\tt 0x04}, cause 1) --- V2 defines
+        no divide-error cause --- and the instruction writes no destination
+        register. It never returns a defined quotient or remainder.
+  \item {\tt INT\_MIN / -1} has no representable signed quotient: {\tt DIV}
+        saturates to {\tt INT\_MIN} ({\tt 0x80000000}) and {\tt REM} returns
+        0. Neither traps.
+\end{itemize}
+
+Register-immediate forms ({\tt rd, rs1, imm16}):
+
+\begin{itemize}[nosep]
+  \item {\tt ADDI}: {\tt rd $\leftarrow$ rs1 $+$ sext(imm16)}.
+  \item {\tt ANDI} / {\tt ORI} / {\tt XORI}: {\tt rd $\leftarrow$ rs1} bitwise
+        {\tt op} {\tt zext(imm16)}. The immediate is \emph{zero}-extended for
+        these three (§3.2), unlike {\tt ADDI} and the loads.
+  \item {\tt SLLI} / {\tt SRLI} / {\tt SRAI}: shift {\tt rs1} by
+        {\tt imm[4:0]}; the assembler accepts only 0--31.
+  \item {\tt SLTI}: {\tt rd $\leftarrow$ 1} if {\tt rs1 $<$ sext(imm16)}
+        (signed), else 0. {\tt SLTIU}: {\tt rd $\leftarrow$ 1} if
+        {\tt rs1 $<$ zext(imm16)} (unsigned). Unlike RISC-V, {\tt SLTIU} here
+        zero-extends its immediate before the unsigned comparison; code
+        ported from RISC-V must not assume sign extension.
+\end{itemize}
+
+\subsection{Group pseudocode and invariants}
+
+The per-instruction bullets in \S4.2 are the normative summary. The
+pseudocode below is the same rules written in an order an implementer can
+translate directly; it adds no operation and allocates no state beyond the
+architectural registers already defined.
+
+\begin{lstlisting}[style=Cstyle]
+// RRR integer group; rd, rs1, rs2 are 5-bit register numbers
+x = read(rs1); y = read(rs2);
+switch (op) {
+  case ADD:  result = x + y;                 // mod 2^32
+  case SUB:  result = x - y;                 // mod 2^32
+  case MUL:  result = (x * y) & 0xFFFFFFFF;  // low word
+  case MULHU: result = (unsigned(x) * unsigned(y)) >> 32;
+  case DIV:  if (y == 0) trap(UNDEF);
+             else if (x == INT_MIN && y == -1) result = INT_MIN;
+             else result = trunc_toward_zero(x / y);
+  case DIVU: if (y == 0) trap(UNDEF); else result = unsigned(x) / unsigned(y);
+  case REM:  if (y == 0) trap(UNDEF);
+             else if (x == INT_MIN && y == -1) result = 0;
+             else result = x - trunc_toward_zero(x / y) * y;
+  case REMU: if (y == 0) trap(UNDEF); else result = unsigned(x) % unsigned(y);
+  case AND/OR/XOR: result = bitwise(x, y);
+  case SHL/SHR/SAR: result = shift(x, y[4:0]);
+}
+write(rd, result);   // discarded when rd == r0
+\end{lstlisting}
+
+Three invariants cover the whole scalar ALU. There are no condition codes:
+no instruction sets a carry, zero or overflow flag, and branches read
+registers directly. Arithmetic wraps at $2^{32}$ rather than trapping on
+overflow, so the only arithmetic exceptions are the four divide forms with a
+zero divisor. Writes to {\tt r0} are discarded, which makes {\tt r0} usable as
+a link sink for an unconditional {\tt JAL} and as the zero operand for
+synthetic instructions such as {\tt MV} and {\tt NOP}.
+
+The immediate group follows the same pattern with one extra decision:
+\begin{lstlisting}[style=Cstyle]
+x = read(rs1);
+imm = sign_extend(imm16);                 // default for RI and loads
+if (op is ANDI or ORI or XORI or SLTIU) imm = zero_extend(imm16);
+if (op is SLLI or SRLI or SRAI)          imm = imm[4:0];  // 0..31
+result = apply(op, x, imm);
+write(rd, result);
+\end{lstlisting}
+There is no flag file to save across a context switch, and no implicit
+register write on a trap: the faulting ALU instruction leaves {\tt rd}
+unchanged. This is why the conformance check in Appendix A can assert a
+single {\tt EPC} value for a divide-by-zero even though the divide instruction
+has several corner cases.
 \subsection{Memory Operations}
 
-{\tt LDW}, {\tt LHU} and {\tt LHBU} load into {\tt rd} from
-{\tt rs1 + sext(imm)}. {\tt STW}, {\tt SH} and {\tt SB} store the low 32, 16 or 8
-bits of {\tt rs2} to the same effective address, and are encoded with the SI
-format, in which the register field at bits [25:21] is the \emph{source}, not a
-destination.
+The effective address of every load and store is
+{\tt addr $\leftarrow$ (rs1 $+$ sext(imm16)) mod $2^{32}$}; address
+arithmetic wraps and never traps. Loads use the RI format; stores use the SI
+format, in which the register field at bits [25:21] is the \emph{source}
+({\tt rs2}), not a destination --- V1 used the RI shape for stores and
+documented this as ``STW ignores {\tt rd}'', naming the two cases separately
+in V2 so a backend never reads one layout two ways.
 
-V1 used the RI shape for stores and documented this as ``STW ignores {\tt rd}
-(uses {\tt rs2} as store data)''. That is the same bit layout read with two
-different meanings depending on the opcode, which is exactly the sort of thing
-that costs a backend an afternoon. V2 names the two cases separately.
+\begin{itemize}[nosep]
+  \item {\tt LDW rd, [rs1+imm]}: {\tt rd $\leftarrow$} the 32-bit word at
+        {\tt addr} (little-endian byte order).
+  \item {\tt LHU rd, [rs1+imm]}: {\tt rd $\leftarrow$} the 16-bit halfword at
+        {\tt addr}, zero-extended. {\tt LHBU}: the byte at {\tt addr},
+        zero-extended. V2 has no sign-extending byte or halfword load;
+        software sign-extends after {\tt LHU}/{\tt LHBU} when it needs a
+        signed value.
+  \item {\tt STW rs2, [rs1+imm]}: store all 32 bits of {\tt rs2}.
+        {\tt SH}: store {\tt rs2[15:0]}. {\tt SB}: store {\tt rs2[7:0]}.
+        Bytes outside the stored width are unchanged.
+\end{itemize}
 
-Word accesses must be 4-byte aligned and halfword accesses 2-byte aligned. An
-unaligned access raises an exception; it is not silently split.
+Alignment is architectural, not advisory: word accesses ({\tt LDW},
+{\tt STW}, the atomics in §\ref{sec:atomics}) require
+{\tt addr mod 4 $=$ 0}; halfword accesses ({\tt LHU}, {\tt SH}) require
+{\tt addr mod 2 $=$ 0}; byte accesses ({\tt LHBU}, {\tt SB}) may be at any
+address. A misaligned access traps to the unaligned-access vector
+({\tt 0x0C}, cause 3) with {\tt EPC} set to the faulting instruction and
+{\tt EAR} to the effective address, and it leaves no trace: no destination
+write, no partial store, no branch. It is never silently split or aligned
+down.
 
+\subsection{Load and store state effects}
+
+The effective address is computed modulo $2^{32}$ from {\tt rs1} and the
+sign-extended 16-bit offset. Address arithmetic therefore wraps silently;
+only the access itself may fault, on alignment or permission. The table below
+states what each access changes, using the architectural state already
+defined --- no hidden flags, no implicit register, no partial effect on a
+fault.
+
+\begin{table}[htbp]
+\centering
+\caption{Load and store architectural effects}
+\begin{tabular}{clll}
+\toprule
+Op & Address rule & Effect on success & Effect on fault \\
+\midrule
+{\tt LDW} & addr mod 4 = 0 & rd = word at addr & rd unchanged, cause 3 \\
+{\tt LHU} & addr mod 2 = 0 & rd = zext(halfword) & rd unchanged, cause 3 \\
+{\tt LHBU} & any addr & rd = zext(byte) & rd unchanged, cause 3 \\
+{\tt STW} & addr mod 4 = 0 & store rs2[31:0] & memory unchanged, cause 3 \\
+{\tt SH} & addr mod 2 = 0 & store rs2[15:0] & memory unchanged, cause 3 \\
+{\tt SB} & any addr & store rs2[7:0] & memory unchanged, cause 3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A store never reads its destination field: in the SI format the [25:21]
+field is the data source. A load writes only {\tt rd}, and the destination is
+written after the alignment check succeeds. Little-endian order determines
+which bytes a halfword or word access touches; a byte store changes exactly
+one byte and leaves its neighbours alone. There is no sign-extending load in
+V2, so a compiler widens a zero-extended halfword or byte with the shift
+sequence shown in \S4.9. These rules are why the conformance checklist can
+assert that a trapping access leaves no architectural trace: the checks that
+could produce a partial effect all precede the write.
 \subsection{Addressing: how V2 reaches memory}
 
 This is the change that makes a compiler possible.
@@ -653,13 +999,17 @@ $\pm$32\,KiB, because the RI immediate was 16 bits and no instruction loaded a
 wide constant. V2 adds the U format:
 
 \begin{lstlisting}[style=Cstyle]
-  lui   r5, 0x123       # r5 = 0x123000
-  addi  r5, r5, 0x456   # r5 = 0x123456
+  lui   r5, 0x24680     # r5 = sext(imm21) << 11
+  addi  r5, r5, 0x5678  # r5 = 0x12345678
 \end{lstlisting}
 
-Any 32-bit address is therefore two instructions, and any load or store reaches
-$\pm$32\,KiB around an arbitrary base. {\tt AUIPC} supplies the PC-relative form
-for position-independent code.
+Any 32-bit constant or address is therefore two instructions: {\tt LUI}
+places bits [31:11] (the 21-bit immediate, sign-extended, shifted left by
+11) and {\tt ADDI} adds the low bits, adjusting the upper value when the low
+part carries into bit 11. Any load or store then reaches $\pm$32\,KiB around
+that base. {\tt AUIPC} supplies the PC-relative form for position-independent
+code: {\tt rd $\leftarrow$ insn\_pc $+$ (sext(imm21) $\ll$ 11)}, where
+{\tt insn\_pc} is the address of the {\tt AUIPC} itself -- not {\tt pc$+$4}.
 
 \subsection{Conditional Branches}
 
@@ -678,13 +1028,56 @@ is a deliberate choice: with AUIPC available, a branch further than 128\,KiB is
 two instructions, and spending bits on branch range would have cost either the
 immediate width or the opcode width, both of which are load-bearing.
 
+The eight conditions, all evaluated on the register values as read:
+
+\begin{center}
+\begin{tabular}{cll}
+\toprule
+Instruction & Taken when & Comparison \\
+\midrule
+{\tt BEQ}  & {\tt rs1 $=$ rs2} & equality \\
+{\tt BNE}  & {\tt rs1 $\ne$ rs2} & inequality \\
+{\tt BLT}  & {\tt rs1 $<$ rs2} & signed \\
+{\tt BGE}  & {\tt rs1 $\ge$ rs2} & signed \\
+{\tt BLTU} & {\tt rs1 $<$ rs2} & unsigned \\
+{\tt BGEU} & {\tt rs1 $\ge$ rs2} & unsigned \\
+{\tt BZ}   & {\tt rs1 $=$ 0} & against zero; {\tt rs2} field is 0 \\
+{\tt BNZ}  & {\tt rs1 $\ne$ 0} & against zero; {\tt rs2} field is 0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A branch that is not taken falls through to {\tt insn\_pc $+$ 4}. Branch
+targets must be 4-byte aligned; the assembler rejects a target that is not
+(\S\ref{sec:worked-examples}).
+
 \subsection{Call, Return and Indirect Transfer}
 
-{\tt CALL} writes the return address into the link register and jumps. {\tt RET}
-jumps to the link register. {\tt JALR} is the indirect form, and is the
-instruction that makes function pointers, virtual calls and callbacks
-expressible --- V1 had no encoding for them at all, so plain C could not be
-compiled against the ISA.
+Control-transfer instructions, precisely ({\tt t} denotes
+{\tt insn\_pc $+$ 4}, the address of the next instruction):
+
+\begin{itemize}[nosep]
+  \item {\tt JMP target}: {\tt PC $\leftarrow$ insn\_pc $+$ 4 $+$
+        sext(offset[20:0]) $\times$ 4}. Writes no register; the {\tt rd}
+        field is unused and assemblers emit 0.
+  \item {\tt JAL rd, target}: {\tt rd $\leftarrow$ t}, then jump as {\tt JMP}.
+        Any {\tt rd} may be the link destination, including {\tt lr} and
+        {\tt r0} (link discarded).
+  \item {\tt CALL target}: {\tt lr} ({\tt r15}) {\tt $\leftarrow$ t}, then
+        jump as {\tt JMP}. The encoded {\tt rd} field is ignored ---
+        assemblers emit {\tt lr} and decoders force {\tt r15} --- so there
+        is one return-address register, and nested calls must save it
+        (§2.5).
+  \item {\tt JALR rd, rs1, imm}: {\tt t $\leftarrow$ insn\_pc $+$ 4};
+        {\tt target $\leftarrow$ (rs1 $+$ sext(imm16)) \& $\sim$1};
+        {\tt rd $\leftarrow$ t}; {\tt PC $\leftarrow$ target}. The indirect
+        form makes function pointers, virtual calls and callbacks
+        expressible --- V1 had no encoding for them at all, so plain C could
+        not be compiled against the ISA.
+  \item {\tt RET}: {\tt PC $\leftarrow$ lr} ({\tt r15}). Writes no register
+        and does not modify {\tt lr}. Canonical encoding
+        {\tt 0xB8000000} (§3.8).
+\end{itemize}
 
 {\tt JALR} computes the target before writing the link, so a call through
 {\tt lr} behaves correctly:
@@ -694,10 +1087,46 @@ compiled against the ISA.
 \end{lstlisting}
 
 \subsection{Atomics and Memory Ordering}
+\label{sec:atomics}
 
-{\tt LR.W} and {\tt SC.W} provide a load-reserved / store-conditional pair;
-{\tt AMOSWAP.W} and {\tt AMOADD.W} provide unconditional atomic memory
-operations. {\tt FENCE} is an ordering barrier with no operands.
+All atomics operate on one naturally aligned 32-bit word at the address in
+{\tt rs1} (assembler syntax {\tt [rs1]} with no offset; the address is
+{\tt rs1} exactly). A misaligned atomic address traps as an unaligned access
+(cause 3, §5). The four operations:
+
+\begin{itemize}[nosep]
+  \item {\tt LR.W rd, [rs1]}: {\tt rd $\leftarrow$ mem[rs1]}, and a
+        reservation is established on the word at {\tt rs1}.
+  \item {\tt SC.W rd, rs2, [rs1]}: if the reservation is still valid,
+        {\tt mem[rs1] $\leftarrow$ rs2}, the reservation is cleared, and
+        {\tt rd $\leftarrow$ 0} (success). If the reservation has been lost
+        --- another agent stored to the reserved word, or a context switch
+        intervened --- no store occurs and {\tt rd $\leftarrow$} a non-zero
+        value (1). Software must test {\tt rd} for zero; it must never
+        assume a store-conditional succeeded.
+  \item {\tt AMOSWAP.W rd, rs2, [rs1]}: {\tt t $\leftarrow$ mem[rs1]};
+        {\tt mem[rs1] $\leftarrow$ rs2}; {\tt rd $\leftarrow$ t}, indivisibly.
+  \item {\tt AMOADD.W rd, rs2, [rs1]}: {\tt t $\leftarrow$ mem[rs1]};
+        {\tt mem[rs1] $\leftarrow$ t $+$ rs2} (mod $2^{32}$);
+        {\tt rd $\leftarrow$ t}, indivisibly.
+\end{itemize}
+
+{\tt FENCE} takes no operands (canonical encoding: opcode {\tt 0x2F} in
+bits [31:26], all other bits zero). It is a two-way ordering barrier: memory
+accesses issued before the {\tt FENCE} complete and become visible before
+any memory access after it is performed, and accesses after the {\tt FENCE}
+do not become visible before it. In particular, a store followed by
+{\tt FENCE} followed by a flag store makes the data store visible before
+the flag to any agent that observes the flag. {\tt FENCE} writes no
+register and accesses no memory itself. On the shipped single-issue,
+in-order Falcon core it executes as a no-op in effect, because program order
+already provides this ordering; it is required for out-of-order cores and
+for code that must remain correct on them.
+
+Software-visible ordering without a {\tt FENCE} is deliberately not promised
+beyond what a given core documents: portable code that publishes data to
+another agent orders it with {\tt FENCE} (or an atomic operation, which is
+itself atomic but is not a substitute for ordering unrelated accesses).
 
 The V2 atomic set is deliberately minimal --- four instructions, which is what a
 working single-threaded and coarse-grained lock implementation needs. Bitwise
@@ -705,6 +1134,137 @@ atomic operations (AND, OR, XOR) are not in V2. They are not forgotten: the
 seven spare register-immediate slots and the four extension slots are where they
 go when codegen demand is measured rather than guessed.
 
+\subsection{Worked examples}
+\label{sec:worked-examples}
+
+Assembly syntax below is exactly as accepted by the reference assembler
+({\tt tools/bradasm/src/bradasm.c}): registers by number or ABI name, comma-separated
+operands, bracketed address operands for loads, stores and atomics, and
+labels for branch and jump targets. Every example was assembled as written;
+no machine code is shown, because no machine code in this project is
+hand-typed.
+
+A bounded loop with a signed compare-branch. On entry {\tt a0} holds $n$; on
+exit {\tt a0} holds $0 + 1 + \dots + (n-1)$:
+
+\begin{lstlisting}[style=Cstyle]
+    addi t0, zero, 0
+    addi t1, zero, 0
+loop:
+    bge t1, a0, done
+    add t0, t0, t1
+    addi t1, t1, 1
+    jal zero, loop
+done:
+    addi a0, t0, 0
+    ret
+\end{lstlisting}
+
+A call and return. {\tt CALL} writes the return address to {\tt lr}; {\tt RET}
+returns through it; {\tt JAL} with destination {\tt zero} is the idiomatic
+unconditional jump that discards the link:
+
+\begin{lstlisting}[style=Cstyle]
+    call inc
+    jal zero, halt
+inc:
+    addi a0, a0, 1
+    ret
+halt:
+    nop
+\end{lstlisting}
+
+Constructing an address, then a load--modify--store round trip.
+{\tt LUI} places bits [31:11]; {\tt ADDI} adds the low bits:
+
+\begin{lstlisting}[style=Cstyle]
+    lui t0, 0x12345
+    ldw a0, [t0 + 0]
+    addi a0, a0, 1
+    stw a0, [t0 + 0]
+    ret
+\end{lstlisting}
+
+Acquiring a spinlock whose word is addressed by {\tt a0} (non-zero means
+held), with the {\tt LR.W}/{\tt SC.W} retry loop of §\ref{sec:atomics}. The
+{\tt FENCE} on exit orders the critical section's accesses after the lock
+word's store:
+
+\begin{lstlisting}[style=Cstyle]
+    addi t1, zero, 1
+acquire:
+    lr.w t0, [a0]
+    bnz t0, acquire
+    sc.w t2, t1, [a0]
+    bnz t2, acquire
+    fence
+    ret
+\end{lstlisting}
+
+\subsection{Further worked examples}
+
+The four examples in \S4.8 establish the shape of a program. These five
+extend them to the cases a compiler emits most often. Every one is assembled
+by {\tt bradasm} as written; none contains a hand-typed instruction word.
+
+Position-independent address construction. {\tt AUIPC} adds the address of
+its own instruction, not {\tt pc+4}, so a base can be formed without a
+fixed load address:
+\begin{lstlisting}[style=Cstyle]
+    auipc t0, 0          # t0 = address of this instruction
+    addi  t0, t0, 24     # t0 = nearby data, relative to auipc
+    ldw   a0, [t0 + 0]   # load through the relocated base
+    ret
+\end{lstlisting}
+
+Software sign extension. V2 has no sign-extending byte or halfword load, so
+the compiler widens a zero-extended value with a shift pair:
+\begin{lstlisting}[style=Cstyle]
+    lhu   t0, [a0 + 0]   # zero-extended halfword
+    slli  t1, t0, 16     # move bit 15 into the sign bit
+    srai  t1, t1, 16     # arithmetic shift restores the sign
+    addi  a0, t1, 0
+    ret
+\end{lstlisting}
+
+A nested call. There is one link register, so a function that calls another
+must preserve {\tt lr} in its own frame:
+\begin{lstlisting}[style=Cstyle]
+    addi  sp, sp, -16    # one 16-byte frame
+    stw   lr, [sp + 0]   # save the caller's return address
+    call  child
+    ldw   lr, [sp + 0]   # restore it before returning
+    addi  sp, sp, 16
+    ret
+child:
+    addi  a0, a0, 1
+    ret
+\end{lstlisting}
+
+A byte-array copy. {\tt LHBU} and {\tt SB} need no alignment, and the loop
+counter counts down so {\tt BNZ} needs no compare instruction:
+\begin{lstlisting}[style=Cstyle]
+copy:                   # a0 = n, a1 = source, a2 = destination
+    lhbu  t0, [a1 + 0]
+    sb    t0, [a2 + 0]
+    addi  a1, a1, 1
+    addi  a2, a2, 1
+    addi  a0, a0, -1
+    bnz   a0, copy
+    ret
+\end{lstlisting}
+
+An indirect tail call through a function pointer. {\tt JALR} discards the
+link with {\tt rd = zero}, which is the V2 idiom for a tail transfer:
+\begin{lstlisting}[style=Cstyle]
+    ldw   t0, [a0 + 0]   # a0 points at the function pointer
+    jalr  zero, t0, 0    # jump there; no link written
+\end{lstlisting}
+
+These examples also show what the ISA does \emph{not} need. There is no
+special instruction for a leaf-prologue, no sign-extending load, no
+flag-setting compare and no architectural PC to save: the compiler expresses
+all five with the same 50 opcodes and the ordinary V2 ABI.
 \subsection{Vector escape}
 \label{sec:vector-escape}
 
@@ -721,6 +1281,29 @@ having exactly one encoding, and any future 32-bit pattern that collides becomes
 a vector instruction silently. V1 also shared opcode {\tt 0xF} with the vector
 opcode, so the scalar and vector decoders disagreed about what the same four
 bits meant. V2 removes both by giving the vector unit its own opcode range.
+
+\subsection{Implementation status of this chapter}
+
+The architecture in this section is the contract software is written
+against. The shipped Falcon RTL implements it except in the following
+enumerated places, recorded here so nobody has to rediscover them by
+reading Verilog:
+
+\begin{itemize}[nosep]
+  \item {\tt SC.W} always reports success: reservation tracking is not yet
+        implemented in {\tt brad\_execute}, so the failure path defined
+        above cannot be observed on the current core (and multi-agent lock
+        code must not be validated on it).
+  \item The unaligned-access fault is implemented only for an {\tt SH} that
+        straddles two memory words. A misaligned {\tt LDW}, {\tt LHU} or
+        atomic address does not yet trap in RTL, although §4.3 requires it
+        to.
+  \item Reserved-field checks are canonical-encoding rules, not decode
+        checks: shipped decode selects by opcode, so non-zero RRR reserved
+        bits, a non-zero {\tt JMP} {\tt rd} field, or extra bits on
+        {\tt RET}/{\tt FENCE} currently execute as their opcode synonym
+        instead of trapping as undefined.
+\end{itemize}
 
 \newpage
 
@@ -753,6 +1336,154 @@ Vector address & Exception       & Cause code \\
 \end{tabular}
 \end{table}
 
+\subsection{Trap Entry}
+
+A trap is taken \emph{precisely}: either the faulting instruction has no
+architectural effect at all, or (for an interrupt) execution stops between
+two whole instructions. The faulting instruction writes no destination
+register, performs no store, and does not branch. Trap entry then performs,
+in order:
+
+\begin{enumerate}[nosep]
+  \item {\tt EPC} $\leftarrow$ address of the faulting instruction. For an
+        interrupt, {\tt EPC} $\leftarrow$ address of the next instruction
+        that has not yet executed.
+  \item {\tt CAUSE} $\leftarrow$ the cause code (table above). For memory
+        faults (page fault, cause 2; unaligned access, cause 3),
+        {\tt EAR} $\leftarrow$ the effective address that faulted.
+  \item {\tt STATUS.IE} $\leftarrow$ 0 (interrupts masked inside the
+        handler until software re-enables them) and the mode switches to
+        Supervisor ({\tt STATUS.SVC} $\leftarrow$ 1); a trap taken while
+        already in Machine mode remains in Machine mode.
+  \item {\tt PC} $\leftarrow$ the handler address stored in the vector
+        table word at the vector address for the cause. The table is the
+        eleven fixed words at {\tt 0x00}--{\tt 0x2C} ({\tt 0x1C} is unused);
+        each word holds an entry address, so firmware relocates handlers by
+        rewriting table words, never by patching the trap mechanism.
+\end{enumerate}
+
+What can trap, per cause: {\bf 1} undefined instruction --- any of the 14
+reserved opcode slots, and division or remainder by zero (V2 defines no
+divide-error cause, so these share the undefined vector); {\bf 2} page
+fault --- a translation or permission failure on a core with paging;
+{\bf 3} unaligned access --- §4.3; {\bf 4} privilege violation --- reserved
+for privilege checks on instructions that are privileged (no such
+instruction is allocated in V2 today, §5.3); {\bf 5} system call ---
+§5.5; {\bf 6} timer interrupt; {\bf 7} external interrupt, where IRQ0--IRQ3
+share cause 7 and the handler identifies the source from which vector slot
+was taken and its own controller state.
+
+\subsection{Trap cause provenance and handler contract}
+
+A cause code is only useful if an implementer knows exactly which event
+produces it and which state is architecturally visible when the handler
+starts. The table below is that map; it restates the earlier sections in
+cause order and names the source, not a new cause.
+
+\begin{table}[htbp]
+\centering
+\caption{Cause sources and trap state}
+\begin{tabular}{clll}
+\toprule
+Cause & Source & EPC & EAR \\
+\midrule
+1 & reserved opcode, non-canonical word or divide by zero & faulting insn & unchanged \\
+2 & translation or permission failure (paging core) & faulting insn & faulting address \\
+3 & misaligned load, store or atomic & faulting insn & effective address \\
+4 & privilege check, when a privileged instruction exists & faulting insn & unchanged \\
+5 & software-injected trap (system-call path) & trapping insn & unchanged \\
+6 & timer interrupt & next unexecuted insn & unchanged \\
+7 & external IRQ 0--3 & next unexecuted insn & unchanged \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The handler is software, and the hardware saves no general registers. Its
+contract follows the V2 ABI: save every register it will modify, read
+{\tt CAUSE}, read {\tt EAR} only for the two memory faults, handle the cause,
+restore the saved registers, and return through the allocated trap-return
+mechanism when one exists. Until an {\tt RFE} opcode is allocated (\S5.5),
+return is a software sequence built from the saved context, and the kernel's
+software-injected entry is the only syscall path. The vector table is data,
+not hard-wired handler addresses: each of the eleven words holds a handler
+entry address, so firmware relocates a handler by rewriting that word. A
+handler that changes its own vector word must not assume a trap is impossible
+while it does so; {\tt STATUS.IE} is cleared on entry, which is the mechanism
+that keeps the write atomic with respect to further interrupts on a core that
+implements {\tt IE}.
+
+Two properties are deliberately absent and should not be inferred from other
+architectures. There is no hardware priority arbitration between IRQ0 and
+IRQ3 in the V2 ISA --- the vector slot identifies the source, and a platform
+may assign priorities in its interrupt controller. There is no nesting
+guarantee: entry clears {\tt IE}, so a nested interrupt requires handler
+software to re-enable it after saving context, and that is a software choice
+rather than an architectural promise. Both statements are [SPEC] about the
+ISA; a platform document may add its own rules without changing this one.
+\subsection{Interrupts}
+
+Timer and external interrupts are asynchronous: they are taken between
+instructions, with {\tt EPC} naming the next instruction. While
+{\tt STATUS.IE} $=$ 0 they are not taken; a pending interrupt is latched in
+{\tt STATUS.EXC\_PEND} and taken when {\tt IE} is set again. The timer
+source is the {\tt TICK} counter reaching its programmed limit; the
+peripheral that raises it is a platform component, not part of the core
+instruction set.
+
+\subsection{Privilege Modes}
+
+Three modes are defined (ABI §7; Kinetic §7): {\bf Machine} --- reset,
+firmware and the secure monitor, entered at reset with {\tt PC} at vector
+{\tt 0x00}; {\bf Supervisor} --- the operating-system kernel, entered from
+trap entry above; {\bf User} --- everything else. The mode is held in
+{\tt STATUS}: {\tt SVC} (bit 1) selects Supervisor, {\tt M} (bit 7, §5.6)
+selects Machine, and neither bit set is User. No shipped instruction
+currently checks privilege, because V2 allocates no privileged instruction
+and no MSR access (§5.5); cause 4 exists so that allocation, when it comes,
+has a defined consequence.
+
+\subsection{System Call Entry and Trap Return --- Not Yet Allocated}
+
+There is {\bf no ECALL opcode and no trap-return (RFE) opcode in V2}, and
+this chapter deliberately does not invent one. Three facts prevent the
+usual misreading: {\tt 0x14} is the \emph{vector-table address} for a
+system call, not an opcode (opcode {\tt 0x14} is {\tt SLLI}); the kernel's
+software-injected trap --- a {\tt CALL} to a fixed entry point --- is the
+system-call path until an opcode is allocated from the reserved slots; and
+when a trap-return instruction is allocated (the extension-escape range
+{\tt 0x3C}--{\tt 0x3F} is its designated home), its semantics are already
+fixed by the ABI: {\tt PC $\leftarrow$ EPC}, {\tt STATUS.IE $\leftarrow$ 1},
+{\tt STATUS.SVC $\leftarrow$ 0}, atomically. Allocating those opcodes is a
+recorded kernel ISA request (R1/R2), not a documentation oversight.
+
+\subsection{Reset path and software-injected system calls}
+
+Reset is a trap-like entry without a faulting instruction. {\tt PC} starts at
+vector word {\tt 0x00}, the Machine mode bit is set, and the shipped core
+resets {\tt EPC} and {\tt CAUSE} to zero. Firmware at the reset vector sets
+up a stack, establishes the vector table words and transfers to the next
+stage; the ISA does not define what firmware does after that point. The
+important boundary is that reset uses the same vector table layout as a trap,
+so a handler written for cause 1 and a reset handler are reached through the
+same eleven-word structure and differ only in the word they start from.
+
+A synchronous system call today is an ordinary {\tt CALL} to a fixed entry
+point. No {\tt ECALL} opcode is allocated (\S5.5), yet the architectural
+effect is the same class of event: the instruction that invoked the call is
+the address captured in {\tt EPC}, {\tt CAUSE} is 5, {\tt STATUS.IE} is
+cleared and {\tt STATUS.SVC} is set. The handler saves the context it will
+modify, dispatches on {\tt CAUSE}, and returns through the software return
+sequence until a trap-return opcode is allocated. The kernel track records
+the entry sequence as a customer request of the ISA, not a change the
+documentation can make on its own.
+
+Because entry clears {\tt IE}, a handler that wants nested interrupts must
+save context first and then re-enable them explicitly. That is a software
+decision with a visible consequence: a handler which re-enables before saving
+registers can lose the very state it intended to preserve. The architecture
+provides the bit, not the policy. Nothing in this paragraph adds an interrupt
+priority scheme; the vector slot identifies the source and a platform
+controller may assign priorities outside the ISA.
 \subsection{Machine Status Registers}
 \begin{table}[htbp]
 \centering
@@ -767,8 +1498,24 @@ Index & Mnemonic  & Description \\
 3     & EAR       & Exception address register \\
 4     & PAGE\_BASE & Page table base address \\
 5     & TICK      & Cycle count timer \\
-6     & CORE\_ID  & Core identifier \\
-7     & CLUSTER\_ID & Cluster identifier \\
+6     & CORE\_ID  & Core identifier (read-only) \\
+7     & CLUSTER\_ID & Cluster identifier (read-only) \\
+8     & PM\_CTRL & Power-management control (extensions doc) \\
+9     & PSTATE  & Current power state \\
+10    & PSTATES & Available power states \\
+11    & VOLTAGE & Core voltage \\
+12    & FREQ    & Core frequency \\
+13    & ENERGY  & Energy counter \\
+14    & PWR\_CAP & Power cap \\
+15    & TEMP    & Die temperature \\
+16    & PERF\_CNT0 & Performance counter 0 \\
+17    & PERF\_CNT1 & Performance counter 1 \\
+18    & PERF\_CNT\_CTRL & Performance counter control \\
+19    & L2\_PART & L2 cache partitioning \\
+20    & L3\_PART & L3 cache partitioning \\
+21    & CG\_MASK & Clock-gating unit mask \\
+22    & DBG\_CTRL & Debug control \\
+23    & VSTATUS & Vector status; {\tt VE} (bit 0) enables the vector unit \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -784,14 +1531,200 @@ Bit & Flag   & Description \\
 1   & SVC    & Supervisor mode \\
 2   & HALTED & Core halted \\
 3   & WFE    & Wait for event \\
+4   & C      & Compressed mode enable (defined bit; compressed decode is not in the shipped core) \\
+5   & EE     & Defined in the header; no architectural use assigned in V2 \\
+6   & DBG    & Debug active \\
+7   & M      & Machine mode (ABI §7) \\
 8   & EXC\_PEND & Exception pending \\
+16--20 & PSTATE & Current power-state index \\
 \bottomrule
 \end{tabular}
 \end{table}
 
+{\tt CAUSE} values are: 0 none, 1 undefined instruction, 2 page fault,
+3 unaligned access, 4 privilege violation, 5 system call, 6 timer
+interrupt, 7 external interrupt. Values 8 and above are reserved. Bits of
+{\tt STATUS} not listed above are reserved: software writes 0 to them.
+
+\textbf{MSR access.} V2 allocates {\bf no MSR read or write instruction}.
+The trap engine writes {\tt EPC}, {\tt CAUSE} and (architecturally)
+{\tt EAR}; software has no encoding to read or modify any MSR in the
+current opcode map, and the shipped core exposes {\tt EPC}/{\tt CAUSE} only
+on top-level ports for a testbench or integrator to observe. Allocating an
+access encoding --- and with it the privilege rule for who may use it ---
+is a recorded decision (D3/R3), stated here so no implementer mistakes the
+index map above for an accessible register file. At reset, {\tt PC} starts
+at vector {\tt 0x00} in Machine mode, and {\tt EPC}/{\tt CAUSE} reset to 0
+in the shipped core.
+
+\subsection{MSR field layouts and reset state}
+
+The index map above is an index, not a register file software can reach.
+V2 allocates no MSR access instruction (\S5.6), so the following layouts are
+architectural state and integrator-visible state, not a promise that a
+general program can read them. The base {\tt STATUS} flags come from the
+header; the vector and power registers come from the V2 extensions companion.
+
+\begin{table}[htbp]
+\centering
+\caption{Representative MSR field layouts}
+\begin{tabular}{cll}
+\toprule
+Register & Bits & Meaning \\
+\midrule
+STATUS & 0 & IE, interrupt enable \\
+STATUS & 1 & SVC, supervisor mode \\
+STATUS & 2 & HALTED \\
+STATUS & 3 & WFE, wait for event \\
+STATUS & 4 & C, compressed-mode bit (no shipped decode) \\
+STATUS & 5 & EE, defined in the header, no V2 architectural use \\
+STATUS & 6 & DBG, debug active \\
+STATUS & 7 & M, machine mode \\
+STATUS & 8 & EXC\_PEND, exception pending \\
+STATUS & [20:16] & PSTATE, current power-state index \\
+VSTATUS (23) & 0 & VE, vector unit enable \\
+VSTATUS (23) & 5 & VILL, sticky illegal vector encoding \\
+VSTATUS (23) & 6 & VFP, sticky floating-point exception \\
+PM\_CTRL (8) & [3:0] & current power-state index \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At reset the shipped core starts {\tt PC} at vector {\tt 0x00} in Machine
+mode, and {\tt EPC} and {\tt CAUSE} reset to zero. Bits of {\tt STATUS} not
+listed in the table are reserved and software writes zero to them. The
+companion extensions document defines the remaining indices 8--23; they are
+power, performance and vector state and are not needed to understand trap
+entry. The distinction between \emph{defined} and \emph{implemented} is
+explicit: {\tt STATUS.C} and {\tt STATUS.EE} are defined bits with no shipped
+architectural effect, and the vector power MSRs are specified rather than
+measured silicon values. A conforming implementation may implement more of
+the map, but it may not give a reserved bit a different meaning without an
+ABI decision.
+\subsection{Implementation status of this chapter}
+
+Shipped RTL implements the synchronous-trap subset only: undefined opcode,
+divide-by-zero and word-straddling {\tt SH} redirect {\tt PC} to the vector
+\emph{slot address} (the {\tt mem[vector]} table indirection of §5.1 is not
+implemented), latch {\tt EPC} (faulting instruction address) and
+{\tt CAUSE}, and flush wrong-path instructions. There is no {\tt EAR}
+latch, no stored {\tt STATUS} register (hence no {\tt IE}/{\tt SVC} updates
+and no privilege enforcement), and no page-fault, privilege, timer, or IRQ
+trap source in the current core. §5.1 states the architectural requirement
+those gaps are measured against.
+
+\subsection{Conformance Checklist}
+
+An implementation conforms to this specification when all of the following
+hold, each checkable by an existing gate rather than by inspection:
+
+\begin{itemize}[nosep]
+  \item \textbf{Encoding.} All 64 opcode slots decode as specified: 50
+        assigned, 14 reserved-and-trapping (\S4). Checked by the decode
+        coverage test and by {\tt tools/check\_isa\_drift.py}, which fails
+        if this document, the Verilog package
+        ({\tt src/rtl/verilog/bradisa\_defines.v}), the C header
+        ({\tt include/brad/bradisa.h}) and the assembler mnemonic table
+        disagree on any opcode, register, field shift, or the {\tt RET}
+        encoding.
+  \item \textbf{Semantics.} Every instruction in §4 executes as defined,
+        including the divide corner cases and the zero-extension rules for
+        immediate loads and logical immediates. Checked by the execution
+        checks behind {\tt tools/check\_rtl.py}.
+  \item \textbf{Assembly.} Every program in §4.8 assembles with bradasm
+        unmodified, and no conforming program needs a hand-encoded word.
+  \item \textbf{Faults.} A trapping instruction leaves no architectural
+        trace (§4.3, §5.1), and synchronous trap entry lands on the correct
+        vector with the correct {\tt EPC}/{\tt CAUSE}. The sources and
+        state listed as not yet implemented in §5.7 are conformance gaps,
+        not alternative behaviours.
+  \item \textbf{Atomics.} {\tt LR.W}/{\tt SC.W} honour the reservation
+        protocol of §4.7, including the failure path. The current RTL,
+        which always reports store-conditional success, does {\bf not}
+        conform on this point yet (§4.10).
+\end{itemize}
+
 \newpage
 
+\section{Rationale and Implementation Notes}
+
+This section collects the reasoning behind decisions already taken. It is
+informative: no sentence here allocates an opcode or changes a rule in \S2--\S5.
+It exists because a reader who knows only the final encoding cannot tell
+which properties are load-bearing and which are incidental.
+
+\subsection{Why there is no scalar floating-point file}
+
+[DESIGNED] A conventional core carries a scalar FPU \emph{and} a vector unit.
+Kinetic carries one FP datapath, the vector one. Every float therefore lives
+in lane 0 of a 256-bit VSET register, and {\tt V.EXT} is the scalar read path.
+This is a feature rather than a saving: an efficiency core can run FP64 code
+because the datapath it already has supports it, and Phoenix and Falcon share
+the FP machinery instead of duplicating it. The consequence is a compiler
+problem, not a silicon problem --- scalar {\tt float} is legalised onto the
+vector file, and cross-lane reductions are decomposed into sequences the
+compiler can schedule for the target core's width.
+
+\subsection{Why there is no architectural PC register}
+
+[SPEC] In V1, {\tt r15} was a read-only PC. It occupied one of sixteen
+register slots while being unencodable as a destination, and it forced the
+ABI to describe a ``register'' the allocator could never use. V2 uses
+{\tt AUIPC} for PC-relative addressing and the link register for control
+transfer, so a saved context has no PC slot in the GPR bank; the resume
+address lives in the trap frame's {\tt EPC}. Removing the register cost no
+capability and gave the allocator two more usable registers.
+
+\subsection{Why stores have their own format}
+
+[SPEC] The SI layout puts the stored value in the [25:21] field that RI calls
+{\tt rd}. Naming the two cases separately removes a long-standing source of
+backend errors: the V1 spec described {\tt STW} as ignoring {\tt rd} and using
+{\tt rs2} as store data, which is one bit layout read with two meanings. A
+backend now has one format per operation class, and the drift gate checks the
+field shifts in both the RTL and the header.
+
+\subsection{Why the branch range is $\pm$128\,KiB}
+
+[SPEC] A 16-bit signed word offset gives $2^{15}$ words, or $\pm$128\,KiB.
+Spending more bits on range would have taken bits from the immediate or the
+opcode, both of which are load-bearing for address construction and for the
+50-instruction map. A longer branch is expressed with {\tt AUIPC} plus
+{\tt JALR}; the compiler decides when the two-instruction form is worth it.
+The choice is documented so an implementer does not ``fix'' it by widening
+the field and silently breaking every other format.
+
+\subsection{The decode-coverage lesson}
+
+[DESIGNED] The behavioural testbench for the Phoenix pipeline shipped with
+three defects that CI did not catch for a long time: operands were read from
+the previous instruction's register fields, writeback sat a cycle behind a
+hazard that did not cover a Decode-resident producer, and the branch target
+dropped the $\times$4 word scaling. The consequence is architectural rather
+than anecdotal: a green testbench that exercises only a few opcodes is not
+evidence. V2 therefore carries a decode-coverage assertion over all 64 slots
+and an execution check over the full assigned set; Appendix A names the gates.
+Phoenix itself remains a paper core. Absolute IPC and DMIPS figures in the
+next section are [TARGET], and no figure in this document is a measurement.
+
+\subsection{Where the shipped core stops}
+
+The architecture in this document is the contract. The shipped Falcon-class
+RTL implements it except in the enumerated places in \S4.10 and \S5.7:
+store-conditional never fails because reservation tracking is absent; the
+unaligned fault exists only for a word-straddling {\tt SH}; reserved-field
+checks are canonical rules rather than decode checks; and the trap engine
+redirects to a vector slot address rather than fetching a handler word from
+the table. These are conformance gaps, not alternative behaviours, and no
+chapter below promotes them into a second valid machine.
 \section{Performance Characteristics}
+
+\begin{quote}
+\emph{Non-normative.} Every figure in this section is a {\bf [TARGET]} ---
+a design objective for a core that does not yet exist as measured silicon.
+Phoenix is a paper design (DESIGNED); Falcon is the class of the shipped
+RTL core. No IPC or DMIPS number below may be quoted as measured.
+\end{quote}
 
 \subsection{IPC Estimates}
 \begin{itemize}[nosep]
@@ -808,6 +1741,9 @@ Bit & Flag   & Description \\
 \end{itemize}
 
 \subsection{Pipeline Stage Descriptions}
+
+The Phoenix stage list below is the designed microarchitecture (Kinetic
+§3), not shipped RTL; the Falcon list is the shipped core class.
 
 \subsubsection*{Phoenix (10-stage)}
 \begin{enumerate}[nosep]
@@ -832,7 +1768,55 @@ Bit & Flag   & Description \\
   \item \textbf{Writeback} --- Register file write
 \end{enumerate}
 
+\subsection{Designed core sizing}
+
+[DESIGNED] The figures below are the written microarchitecture, not shipped
+RTL measurements. They are stated so a backend can reason about pressure
+without mistaking a paper structure for a gate count. No IPC or DMIPS value
+follows from them.
+
+\begin{table}[htbp]
+\centering
+\caption{Designed structures (Phoenix and Falcon)}
+\begin{tabular}{lll}
+\toprule
+Structure & Phoenix & Falcon \\
+\midrule
+Physical integer registers & 224 & --- \\
+Physical vector registers & 64 $\times$ 256 bits & --- \\
+Load queue & 64 entries & --- \\
+Store queue & 32 entries & --- \\
+ROB & 128 entries, shared & --- \\
+Commit width & 8 per cycle & --- \\
+L1 instruction / data & 32\,KiB / 32\,KiB per core & same \\
+DTLB & 64 entries per core & same \\
+L2 TLB & 1,024 entries per cluster & same \\
+L2 & 2\,MiB per four-core cluster & 512\,KiB per two-core complex \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The two cores share the ISA and the memory model, so the differences are
+width and depth rather than language. A reduction decomposed for Phoenix's
+eight FP32 lanes is a different sequence on Falcon's four; the compiler,
+not the binary, carries that knowledge. The 128-entry ROB and the 2\,MiB L2
+are one decision, not two: an octa-issue core generates miss-under-miss
+traffic that a smaller slice would thrash, and the ROB is what hides it.
+
 \subsection{Vector Extension (VSET)}
+
+
+
+The companion \textbf{BradISA V2 Extensions} document owns the VSET encoding
+tables, the power MSRs and the compressed proposal. The base specification
+owns only the escape slots {\tt 0x3C}--{\tt 3F} and the enable bit; it does not
+duplicate those tables. Two status notes belong here because readers have
+misread them before: compressed instructions are described in the companion
+document but have no decode path in the shipped core and are rejected by
+{\tt bradasm}; and the vector file is 32 $\times$ 256-bit with eight FP32
+lanes on the CPU side, which is a different file from the Torox GPU's vector
+registers. Sharing memory over the BradFusion Fabric does not make the two
+ISAs one.
 
 BradISA V2 has no floating-point or SIMD facility; both are provided by the
 BradISA V2 Vector Extension (VSET), specified in the companion document
@@ -842,9 +1826,166 @@ memory, reductions, and converts, encoded under the V2 extension-escape
 slots {\tt 0x3C}--{\tt 0x3F} (\S\ref{sec:vector-escape}) so that no vector
 instruction can share an encoding with {\tt RET}.
 Enable via MSR~23 (VSTATUS.VE).
-
 \newpage
 
+\section*{Appendix D --- Compiler-facing rules}
+
+This appendix collects the rules a backend needs in one place. Every row is
+a consequence of a chapter above; none is a new instruction or a new ABI
+decision.
+
+\begin{table}[htbp]
+\centering
+\caption{Rules a compiler backend must honour}
+\begin{tabular}{p{4.2cm}p{8.6cm}}
+\toprule
+Topic & Rule \\
+\midrule
+Integer arithmetic & modulo $2^{32}$; no flags; shifts mask the count to five bits \\
+Division & zero divisor traps with cause 1; {\tt INT\_MIN / -1} saturates \\
+Immediates & sign-extended except {\tt ANDI}/{\tt ORI}/{\tt XORI}/{\tt SLTIU} \\
+Addresses & {\tt LUI}+{\tt ADDI} builds any 32-bit constant; {\tt AUIPC} is PC-relative \\
+Branches & 16-bit signed word offsets, $\pm$128\,KiB; long branches use {\tt AUIPC}+{\tt JALR} \\
+Calls & one link register; nested calls save {\tt lr}; {\tt JALR} computes target before writing link \\
+Stack & grows down, 16-byte aligned, no red zone; arguments 9+ at increasing {\tt sp} offsets \\
+Floating point & no scalar FP file; legalise onto VSET lane 0; reductions land in lane 0 \\
+Atomics & {\tt LR.W}/{\tt SC.W} reservation is word-granular; test the {\tt SC.W} result \\
+Ordering & use {\tt FENCE} to publish data before a flag to another agent \\
+Privilege & no MSR access encoding is allocated; do not emit one \\
+Compressed & no compressed decode in the shipped core; {\tt C.*} forms are rejected \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The legaliser is the part most likely to be underestimated. A scalar
+{\tt float} has no register to live in, so it must be mapped onto the vector
+file; a cross-lane reduction has no single instruction, so it must be
+decomposed into a sequence that completes in registers. That decomposition
+is portable between Phoenix and Falcon only if it is written for the
+narrower vector width, which means the compiler must know which core it is
+targeting even though the binary is the same. This is a compiler policy
+problem, not a reason to put scalar FP registers in the ISA.
+
+The atomic set is deliberately minimal. Bitwise atomics are absent; the
+spare register-immediate and extension slots are where they would go when
+codegen demand is measured. A backend should not assume an atomic operation
+is a substitute for {\tt FENCE}: an atomic is indivisible, but it does not
+order unrelated accesses around it.
+\section*{Appendix E --- Reading an assembled program}
+
+This appendix walks one short program through the assembler's decisions so a
+reader can see where the fields in \S3.2 come from. Nothing here is typed as a
+machine word: labels, field values and offsets are the assembler's output,
+and the drift gate proves those fields match the decoder.
+
+\begin{lstlisting}[style=Cstyle]
+    addi t0, zero, 3      # t0 = 3
+loop:
+    add  t0, t0, t1       # accumulate
+    addi t1, t1, -1       # countdown
+    bnz  t1, loop         # branch if not zero
+    call report           # lr = pc+4; jump to report
+    ret
+report:
+    addi a0, t0, 0
+    ret
+\end{lstlisting}
+
+The assembler performs four passes of reasoning. First it resolves the ABI
+aliases: {\tt zero} is {\tt r0}, {\tt t0} is {\tt r9}, {\tt t1} is {\tt r10},
+{\tt a0} is {\tt r1} and {\tt lr} is {\tt r15}. Second it assigns each
+instruction a 32-bit-aligned address, rejecting a directive or label that
+would place an instruction off a four-byte boundary. Third it computes
+branch and jump offsets as {\tt (target - (pc + 4)) / 4}, checking that the
+result fits the 16-bit BR field or the 21-bit JMP field; the hardware
+multiplies by four on decode, so the source never spells a byte offset into
+those fields. Fourth it emits the canonical fields --- RRR with bits [10:0]
+zero, RI with {\tt sext(imm16)}, SI with the store data in [25:21] --- and the
+fixed {\tt RET} word.
+
+Two consequences are worth naming. A label moved by one instruction changes
+the encoded offset but not the source line, which is why machine code is
+regenerated rather than hand-patched; {\tt make -C rtl/asm prog} and
+{\tt make -C rtl/fpga boot\_rom} exist for exactly this reason. And {\tt CALL}
+writes a link even though the source does not name a destination, because the
+V2 format forces {\tt rd = lr} in the JMP layout. A reader who expects a
+general-purpose link destination in {\tt CALL} is reading the V1 convention
+into a V2 word.
+\section*{Appendix A --- Gate-to-chapter conformance map}
+\begin{table}[htbp]
+\centering
+\caption{Which gate checks which normative claim}
+\begin{tabular}{p{4.4cm}p{8.4cm}}
+\toprule
+Gate & What it proves \\
+\midrule
+{\tt tools/check\_isa\_drift.py} & The RTL package, C header and assembler table agree on 50 opcodes, 31 register names, field shifts and the {\tt RET} word \\
+{\tt tools/check\_rtl.py} & 64/64 decode slots and the full execution set behave as specified \\
+bradasm self-test & Every assigned mnemonic assembles, reserved {\tt C.*} forms are rejected, and the boot image matches its source \\
+decode-coverage testbench & All 64 slots are assigned or explicitly reserved; none silently aliases another \\
+{\tt tools/check\_spec\_pdfs.py} & Page counts quoted on the site match the shipped PDFs, so a rebuilt document cannot leave a stale number behind \\
+{\tt tools/gen\_facts.py --check} & Generated corpus counts and the prose that quotes them agree \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A chapter is conformant when its statements are covered by one of these
+gates or by a testbench named in the chapter itself. Statements marked
+[DESIGNED] or [TARGET] are explicitly outside that promise: they describe a
+decision or an objective, not a shipped behaviour.
+
+\section*{Appendix B --- Decisions still owed}
+
+These are recorded decisions, not gaps in the prose. This specification
+states their current consequences and allocates nothing on their behalf.
+
+\begin{itemize}[nosep]
+  \item \textbf{D1 / R1 --- ECALL.} Cause 5 has a vector word, but no opcode
+        is allocated. The system-call path is a software-injected trap. The
+        seven spare RI slots and the extension range are candidate homes;
+        no choice is made here.
+  \item \textbf{D2 / R2 --- Trap return.} {\tt RFE} has defined semantics
+        ({\tt PC $\leftarrow$ EPC}, {\tt STATUS.IE $\leftarrow$ 1},
+        {\tt STATUS.SVC $\leftarrow$ 0}, atomically) and no opcode. The
+        extension-escape range is its designated home, but an older guide's
+        placement at opcode {\tt 0xF} funct {\tt 0x11} is wrong and is not
+        part of this specification.
+  \item \textbf{D3 / R3 --- MSR access and privilege.} There is no MSR
+        read/write encoding, and the privilege modes are defined in
+        {\tt STATUS} bits without an access instruction to change them.
+  \item \textbf{D4 --- Unaligned access.} Natural alignment and the
+        precise-fault rule are defined here; the shipped RTL faults only on
+        a word-straddling {\tt SH}. Ratification of the full rule is owed.
+  \item \textbf{D5 --- Memory ordering.} {\tt FENCE} is a two-way barrier and
+        the LR/SC reservation is word-granular; the RTL has no reservation
+        tracking. Ratification is owed.
+  \item \textbf{D6 --- Expansion-level choices.} The SC failure value, the
+        stack-argument layout, the {\tt FENCE} wording, the EAR-only-on-memory-
+        faults rule and the trap-entry details beyond the ABI's five steps
+        are written here for implementers, not yet ratified. Silence is not
+        ratification.
+\end{itemize}
+
+\section*{Appendix C --- Source authority}
+
+\begin{table}[htbp]
+\centering
+\caption{Where each class of fact comes from}
+\begin{tabular}{p{5.2cm}p{7.6cm}}
+\toprule
+Fact class & Authority \\
+\midrule
+Encoding, formats, exceptions & this document and {\tt spec/bradisa\_v2\_ext.tex} \\
+Calling convention, trap frame & \textbf{BradISA V2 ABI} \\
+What the RTL decodes & {\tt rtl/verilog/bradisa\_defines.v} \\
+What the assembler emits & {\tt include/brad/bradisa.h}, {\tt tools/bradasm/src/bradasm.c} \\
+Core sizing and pipeline intent & \textbf{Kinetic Microarchitecture} (DESIGNED) \\
+Implementation gaps & the ``Implementation status'' subsections in \S4 and \S5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\newpage
 \section*{Revision History}
 \begin{tabular}{lll}
 \toprule
@@ -855,6 +1996,13 @@ Revision & Date & Changes \\
     &           & DMIPS/MHz 5.5; Falcon DMIPS/MHz aligned to 2.2 \\
 1.2 & July 2026 & Cross-reference BradISA V2 Vector Extension (VSET), \\
     &           & opcode {\tt 0xF}, VSTATUS MSR 23 \\
+1.3 & Dec 2026  & Functional expansion: per-instruction reference, precise \\
+    &           & trap entry, MSR/STATUS maps, atomic and ordering rules, \\
+    &           & worked examples. No encoding changes. \\
+1.4 & Dec 2026  & Depth expansion: conformance language, field decompositions, \\
+    &           & group pseudocode, further bradasm examples, trap provenance, \\
+    &           & MSR layouts, rationale and gate appendices. No encoding, \\
+    &           & instruction or implementation-status change. \\
 \bottomrule
 \end{tabular}
 
