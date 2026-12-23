@@ -8,7 +8,7 @@ Every term a BradISA reader will meet, one line each.
 |---|---|
 | **Falcon** | The efficiency-class BradISA core: 5-stage, single-issue, in-order; the ISA's reference implementation. |
 | **Falcon-Lite** | The smallest core: 3-stage, one wide, registers r0–r7 only; no hardware MUL. |
-| **Kestrel** | The mid-range core: 8-stage, dual-issue in-order; adds compressed, VSET, and power management. |
+| **Kestrel** | The mid-range core: 8-stage, dual-issue in-order; VSET and power management (compressed remains a paper proposal — not shipped in any core). |
 | **Phoenix** | The performance-class core: 10-stage, octa-issue out-of-order with a 128-entry ROB. |
 | **Phoenix-C** | Phoenix in compact form: 10-stage, octa-issue, 5.5 DMIPS/MHz, low-area. |
 | **Phoenix-W** | Phoenix workstation variant: 10-stage, octa-issue, 5.5 DMIPS/MHz, high-area, workstation-class. |
@@ -18,17 +18,17 @@ Every term a BradISA reader will meet, one line each.
 | Term | Definition |
 |---|---|
 | **AVR‑like / RISC** | BradISA is a load/store RISC: only LDW/STW touch memory; everything else is register-to-register. |
-| **GPR** | General-purpose register. BradISA has 16: r0–r15. |
+| **GPR** | General-purpose register. BradISA V2 has 32: r0–r31 (V1 had 16: r0–r15). |
 | **r0** | Hardwired zero register. Reads as 0, writes are discarded. |
-| **r14 (LR)** | Link register. Written by CALL with the return address; read by RET. |
-| **r15 (PC)** | Program counter; read-only in software. |
+| **r15 (LR/RA)** | Link register in V2. Written by CALL/JAL with the return address; read by RET. (V1 used r14 as LR and r15 as a read-only PC; V2 has no architectural PC register.) |
+| **SP** | Stack pointer: r27 in V2. |
 | **MSR** | Model-Specific Register. System-control registers accessed via MSRWR/MSRRD. |
 | **VSET** | The vector extension: 32 × 256-bit vector registers; integer, FP, reductions, memory ops. |
 | **SEW** | Selected Element Width in bits. VSET supports 8/16/32/64. |
 | **VLEN** | Vector register length in bits. Gen1 fixed at 256; Gen2 variable (128/256/512). |
 | **v0 (vm)** | The vector mask register. Bit i of v0 predicates element i. |
 | **SIMD** | Single Instruction, Multiple Data. VSET processes SEW-wide lanes in parallel. |
-| **Compressed** | The 16-bit encoding extension; 30–40% code-size reduction. |
+| **Compressed** | 16-bit encoding extension — **paper proposal, not shipped** in BradISA V2 (the assembler rejects `C.*`/`.compress`; the core has no compressed decode path). The 30–40% code-size reduction was the proposal's target. See [09-compressed.md](09-compressed.md). |
 | **CPI / IPC** | Cycles-per-instruction / instructions-per-cycle. Processor efficiency metric. |
 | **DMIPS/MHz** | Dhrystone MIPS per clock, the classic IPC-throughput proxy. |
 

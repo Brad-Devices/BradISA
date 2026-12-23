@@ -1,6 +1,14 @@
-# Compressed Instructions — 16-bit Encoding
+# Compressed Instructions — 16-bit Encoding (paper — not shipped)
 
-The compressed extension halves instruction width from 32 bits to 16 bits for common operations, reducing code size by 30–40%. It is enabled by `STATUS.C` (MSR 0, bit 4) and targets Falcon and Kestrel cores.
+> **Status — NOT SHIPPED. Paper proposal only.** The 16-bit compressed mode
+> described below was a V1 feature and a V2 proposal
+> (`spec/bradisa_v2_ext.tex`). It did not ship in BradISA V2: the core has no
+> compressed decode path and the shipped assembler rejects `C.*` and
+> `.compress` ("compressed mode was retired in BradISA V2"). The `STATUS.C`
+> enable bit, decoder rule and OS procedure below are the proposal as
+> written — do not target them.
+
+The compressed extension halves instruction width from 32 bits to 16 bits for common operations, reducing code size by 30–40%. It was proposed as enabled by `STATUS.C` (MSR 0, bit 4) and targeted at Falcon and Kestrel cores (paper — not shipped).
 
 ## Overview
 

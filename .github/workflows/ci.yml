@@ -102,14 +102,26 @@ jobs:
         run: python3 tools/check_rtl.py
       - name: ISA drift gate -- defines, C header, assembler table
         run: python3 tools/check_isa_drift.py
+      - name: Doc drift gate -- prose docs vs shipped RTL/assembler
+        run: python3 tools/check_doc_drift.py
 
   fpga:
     name: FPGA (Tang Nano 9K / yosys synth_gowin)
-    runs-on: ubuntu-latest
+    # Pinned runner: the published LUT4 figure (tangnano9k/README.md) was
+    # measured on one yosys/apt series. ubuntu-latest floats between LTS
+    # releases and their yosys versions (0.23 measured ~2,852 LUT4 on an
+    # older tree where 0.52 measures ~1,250) -- pin the runner series and
+    # log the exact tool versions so any future bump is a visible diff,
+    # not a silent re-measurement. The budget gate, not the figure, is
+    # the contract.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install yosys + iverilog
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends yosys iverilog
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends yosys iverilog
+          yosys -V
+          iverilog -V 2>&1 | head -n 1
       - name: Board-level simulation (boot program drives the LEDs)
         run: |
           out=$(make -C rtl/fpga sim_board)

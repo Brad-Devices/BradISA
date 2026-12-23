@@ -58,7 +58,7 @@ V2 adds four extensions:
 The normative specifications are:
 
 - `spec/bradisa_spec.tex` — V2 base ISA (title page: BradISA V2 Specification)
-- `spec/bradisa_v2_ext.tex` — V2 extensions (compressed, VSET, power)
+- `spec/bradisa_v2_ext.tex` — V2 extensions (VSET, power; compressed is a paper proposal — see [09-compressed.md](09-compressed.md))
 
 The C header (`include/brad/bradisa.h`), the Verilog package
 (`rtl/verilog/bradisa_defines.v`) and the `bradasm` mnemonic table are checked
@@ -102,12 +102,16 @@ The following long-form documents in `docs/` are also part of this release and c
 | Core | Pipeline | Issue | IPC | DMIPS/MHz | Extensions | Target |
 |---|---|---|---|---|---|---|
 | Falcon-Lite | 3-stage | 1 | 0.55/0.70 | ~1.8 | — | ultra-efficient MCU |
-| Falcon | 5-stage | 1 | 0.9/1.0 | 2.2 | compressed, VSET | efficiency-class |
-| Kestrel | 8-stage | 2 | 1.2/1.8 | 3.0 | compressed, VSET, power | mid-range |
+| Falcon | 5-stage | 1 | 0.9/1.0 | 2.2 | VSET | efficiency-class |
+| Kestrel | 8-stage | 2 | 1.2/1.8 | 3.0 | VSET, power | mid-range |
 | Phoenix-C | 10-stage | 8 | 2.2/5.0 | 5.5 | all | compact performance |
 | Phoenix-W | 10-stage | 8 | 2.2/5.0 | 5.5 | all | workstation-class |
 
 All cores share the same ISA. Binary compatibility is absolute.
+
+Compressed 16-bit mode ([09-compressed.md](09-compressed.md)) is a paper
+proposal and is implemented in none of these cores — the shipped V2 core
+has no compressed decode path and the assembler rejects `C.*` forms.
 
 ## Normative references
 

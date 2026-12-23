@@ -1,4 +1,11 @@
-# Base ISA — V1 Opcode Reference
+# Base ISA — V1 Opcode Reference (legacy)
+
+> **Status — legacy V1 document, superseded by BradISA V2.** Every encoding
+> below is the V1 ISA (4-bit opcode, 16 registers, r14 = LR, r15 = PC). The
+> shipped ISA is V2: 50 opcodes, 6-bit opcode field, 32 registers, r15 =
+> LR/RA, no architectural PC register. See
+> [ISA Quick Reference](ISA_QUICK_REFERENCE.md) and `spec/bradisa_spec.tex`
+> for the current encoding. Retained as the historical record of V1.
 
 All 16 BradISA V1 instructions. Each entry gives the encoding, semantic operation, flag effects, and an example.
 
