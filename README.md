@@ -41,7 +41,7 @@ and the reference core that proves it fits on real fabric.
 ```
 spec/                  normative ISA sources and built PDFs
   bradisa_spec.tex       V2 base ISA — encoding, exceptions, pipeline models (normative)
-  bradisa_v2_ext.tex     V2 — compressed, VSET vector, power management (normative)
+  bradisa_v2_ext.tex     V2 — VSET vector, power management; compressed (paper, not shipped)
   *.pdf                  pre-built spec documents for both V2 volumes
 
 docs/                  the full documentation tree
@@ -54,7 +54,7 @@ docs/                  the full documentation tree
   06-exceptions.md              vector table, cause codes, trap flow
   07-msr-reference.md           every model-specific register (V1 + V2)
   08-vector.md                  VSET vector extension — full reference
-  09-compressed.md              16-bit compressed instruction encoding
+  09-compressed.md              16-bit compressed encoding (paper — not shipped)
   10-power.md                   C-states, DVFS, clock-gating, perf counters
   11-toolchain.md               reference assembler (bradasm) + emulator (brad_core_emu)
   12-fpga.md                    Falcon RTL: pipeline, hazards, builds

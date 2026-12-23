@@ -81,7 +81,11 @@ module tb_gl_tangnano9k;
         $display("sequence errors   : %0d", errors);
         $display("final LED count   : %0d (pins %b, 1 = lit: %b)",
                  counter, led, counter);
-        if (errors == 0 && steps >= 8)
+        // Threshold is the final counter value (48), well below the ~112
+        // steps observed in this window: strong enough that a synthesis
+        // change truncating the run cannot PASS at 8 lucky steps, loose
+        // enough not to flake across yosys/iverilog versions.
+        if (errors == 0 && steps >= 48)
             $display("PASS");
         else
             $display("FAIL");

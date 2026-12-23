@@ -1,8 +1,14 @@
 # Instruction Formats
 
-All BradISA instructions are 32 bits wide. V1 defines five encoding families: three register-register (RRR, RI), one branch (BR), and two control (JMP, RET). V2 adds a sixth family (compressed, 16-bit) — see [Compressed](09-compressed.md).
+> **Status — legacy V1 document, superseded.** This file describes the V1
+> encoding families (4-bit opcode, 16 registers). BradISA V2 as shipped is
+> fixed 32-bit with a 6-bit opcode (50 assigned), seven formats plus SP, and
+> 32 registers — see [ISA Quick Reference](ISA_QUICK_REFERENCE.md) and
+> `spec/bradisa_spec.tex`. Retained as the historical record of V1.
 
-The instruction set contains 16 opcodes (`OPCODE[31:28]`), each mapped to exactly one encoding family. There is no opcode aliasing.
+All BradISA instructions are 32 bits wide. V1 defines five encoding families: three register-register (RRR, RI), one branch (BR), and two control (JMP, RET). A sixth, compressed 16-bit family was proposed for V2 but did not ship — see [Compressed](09-compressed.md) (paper, not implemented).
+
+V1 contained 16 opcodes (`OPCODE[31:28]`); V2 has 50 assigned opcodes in 6 bits (`OPCODE[31:26]`). Each opcode maps to exactly one encoding family. There is no opcode aliasing.
 
 ## RRR — Register-register-register
 

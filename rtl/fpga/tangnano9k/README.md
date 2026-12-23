@@ -100,7 +100,13 @@ biggest single cost, and it was an optimisation target, not a blocker.
 
 The top-level figure is a budget check, not a golden number: abc9's mapping is
 not perfectly reproducible run to run, and `make gowin_fit` is what enforces
-the budget on every run.
+the budget on every run. Treat the figure above as a range keyed to the tool
+series — measured with yosys 0.52 (`synth_gowin -nowidelut`); older yosys
+series mapped the same design family far larger (one 0.23 measurement of an
+earlier tree: 2,852 LUT4). The budget gate is the contract, not the number.
+CI therefore pins its runner series (`ubuntu-24.04` in the fpga job) and logs
+the exact `yosys -V` / `iverilog -V` on every run: a tool bump must show up
+there first, and the figure should be re-measured when it does.
 
 The one thing yosys's Gowin flow cannot do is infer a DSP. `*` becomes LUT logic
 because `synth_gowin` has no multiplier mapping, even though the part carries 20
